@@ -64,6 +64,8 @@ namespace Game.Audio
         public static AudioClip KeyShimmerLoop() => Get("KeyShimmer", () => SynthKeyShimmer("KeyShimmer"));
         /// <summary>Short soft square blip for the chat prompt's typewriter.</summary>
         public static AudioClip ChatBlip() => Get("ChatBlip", () => SynthChatBlip("ChatBlip"));
+        /// <summary>Heavy monster footfall: 120 ms of low rumbling noise over a 60 Hz thump. Fallback for StalkerFootsteps.</summary>
+        public static AudioClip MonsterStep() => Get("MonsterStep", () => SynthMonsterStep("MonsterStep"));
 
         /// <summary>Generates every clip and variant (cheap; avoids a hitch on the first footstep). Logs the total once.</summary>
         public static void WarmAll()
@@ -76,7 +78,7 @@ namespace Game.Audio
                 Get("StepSoft_" + v, () => SynthFootstep("StepSoft_" + v, false, 3000 + v));
             }
             Heartbeat(); Breath(); Growl(); Shriek(); KeyChime(); GateUnlock(); EscapeSting(); Caught();
-            KeyShimmerLoop(); ChatBlip();
+            KeyShimmerLoop(); ChatBlip(); MonsterStep();
             if (!_loggedTotal)
             {
                 _loggedTotal = true;
@@ -504,6 +506,33 @@ namespace Game.Audio
             AddThump(d, 0.55f, 0.8f); AddThump(d, 0.70f, 0.55f);
             AddThump(d, 1.15f, 0.7f); AddThump(d, 1.30f, 0.45f);
             Normalize(d, 0.95f);
+            return Make(name, d, 1);
+        }
+
+        // A heavy body landing on boards: a 60 Hz sine thump that sags slightly in pitch and dies in ~50 ms, with
+        // twice-lowpassed (~220 Hz) noise under it for weight. 4 ms ramp in, 20 ms fade out, nothing above ~400 Hz.
+        static AudioClip SynthMonsterStep(string name)
+        {
+            var rng = new Rng(4620);
+            int n = Samples(0.12f);
+            var d = new float[n];
+            float a = OnePoleCoeff(220f), lp1 = 0f, lp2 = 0f;
+            double phase = 0;
+            int fade = Samples(0.02f);
+            for (int i = 0; i < n; i++)
+            {
+                float t = i / (float)SampleRate;
+                float r = Mathf.Min(1f, t / 0.004f);
+                float ramp = r * r * (3f - 2f * r);
+                phase += 60f * (1f + 0.25f * Mathf.Exp(-t / 0.015f)) / SampleRate;
+                float thump = Mathf.Sin(2f * Mathf.PI * (float)(phase - Math.Floor(phase))) * Mathf.Exp(-t / 0.05f);
+                lp1 += a * (rng.NextSigned() - lp1);
+                lp2 += a * (lp1 - lp2);
+                float rumble = lp2 * 6f * Mathf.Exp(-t / 0.035f);
+                float tail = i >= n - fade ? (n - 1 - i) / (float)fade : 1f;
+                d[i] = ramp * tail * (thump + rumble);
+            }
+            Normalize(d, 0.9f);
             return Make(name, d, 1);
         }
 

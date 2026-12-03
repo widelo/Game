@@ -35,7 +35,7 @@ namespace Game.Objectives
         [Tooltip("Player root (the CharacterController object). Found automatically if empty.")]
         public Transform player;
 
-        [Tooltip("Key model. Empty = a glowing yellow 0.35 m primitive with a small point light.")]
+        [Tooltip("Key model (e.g. Assets/Prefabs/key.fbx), fitted to 0.35 m tall and centred on the float point; gold unless it brings its own material. Empty = a glowing yellow 0.35 m primitive key. Both get the point light.")]
         public GameObject keyPrefab;
 
         [Tooltip("Padlock model hung on the exit gate. Empty = a red primitive box.")]
@@ -211,12 +211,26 @@ namespace Game.Objectives
             Transform visual;
             if (keyPrefab != null)
             {
-                GameObject m = Instantiate(keyPrefab, go.transform);
+                // The spin/float pivot is an empty "Visual" at the key point; the model hangs under it, scaled to
+                // KeySize tall along whichever axis points up, and moved so its bounds centre sits on the pivot.
+                // KeyPickup spins and bobs the pivot, so an off-centre model still turns about its own middle.
+                var spin = new GameObject("Visual");
+                spin.transform.SetParent(go.transform, false);
+                GameObject m = Instantiate(keyPrefab, spin.transform);
                 m.name = keyPrefab.name;
                 m.transform.localPosition = Vector3.zero;
-                LevelGen.Unity.ModelFit.FitToBox(m, Vector3.one * KeySize, true, false, true);
+                LevelGen.Unity.ModelFit.FitToHeight(m, KeySize, false, true);
+                Bounds b = LevelGen.Unity.ModelFit.RendererBounds(m);
+                if (b.size != Vector3.zero) m.transform.position += new Vector3(0f, spin.transform.position.y - b.center.y, 0f);
                 foreach (var c in m.GetComponentsInChildren<Collider>(true)) c.enabled = false;
-                visual = m.transform;
+                if (!HasOwnMaterial(m))
+                    foreach (var r in m.GetComponentsInChildren<Renderer>(true))
+                    {
+                        var mats = new Material[Mathf.Max(1, r.sharedMaterials.Length)];
+                        for (int k = 0; k < mats.Length; k++) mats[k] = _keyMat;
+                        r.sharedMaterials = mats;
+                    }
+                visual = spin.transform;
             }
             else
             {
@@ -238,6 +252,34 @@ namespace Game.Objectives
             var key = go.AddComponent<KeyPickup>();
             key.Initialise(this, player, roomId, keyPickupRadius, visual);
             _keys.Add(key);
+        }
+
+        /// <summary>
+        /// True when some renderer under <paramref name="model"/> carries a material that looks authored. Importer
+        /// and DCC placeholder names (Unity's Default-Material / Lit, Blender's "Material" / "Material.001", Maya's
+        /// lambert1, "No Name") do not count, so a model exported without a real material still gets the gold.
+        /// </summary>
+        public static bool HasOwnMaterial(GameObject model)
+        {
+            foreach (var r in model.GetComponentsInChildren<Renderer>(true))
+                foreach (var m in r.sharedMaterials)
+                    if (m != null && !IsPlaceholderMaterialName(m.name)) return true;
+            return false;
+        }
+
+        public static bool IsPlaceholderMaterialName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return true;
+            string n = name.Replace(" (Instance)", "").Trim().ToLowerInvariant();
+            if (n == "default-material" || n == "default material" || n == "lit" || n == "no name" || n == "none"
+                || n == "lambert1" || n == "default" || n == "material" || n == "defaultmaterial") return true;
+            // Blender numbers duplicates: Material.001, Material.002 ...
+            if (n.StartsWith("material.", StringComparison.Ordinal))
+            {
+                for (int i = "material.".Length; i < n.Length; i++) if (!char.IsDigit(n[i])) return false;
+                return true;
+            }
+            return false;
         }
 
         /// <summary>

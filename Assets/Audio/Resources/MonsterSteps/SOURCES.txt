@@ -1,0 +1,9 @@
+Stalker footfalls. Loaded by Assets/Scripts/Audio/StalkerFootsteps.cs with Resources.LoadAll<AudioClip>("MonsterSteps");
+each step plays a 0.25-0.45 s slice from an onset of a random clip. Empty folder = synthesized ProceduralClips.MonsterStep.
+
+monster-footstep.mp3  <-  lordsonny-monster-footstep-162883.mp3
+  Author: lordsonny
+Added to the repo by Fil (commit 9438481 "Added Audio Files and key"), moved here so it loads from Resources.
+The original file name is in the author-title-id form that Pixabay download links use; the first part is the
+uploader. Licence not recorded in the repo: presumed Pixabay Content License (free use, no attribution required),
+confirm with Fil before release. Credit is given anyway.

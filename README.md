@@ -197,6 +197,19 @@ builds the same game without `GAME_DEV_TOOLS` to `Build/Win64-Release/`, with a 
 **Known limits:** no textures on generated geometry; the teammate's prefab room is sealed (no doorway yet);
 the monster model and AI are placeholders (`Assets/Scripts/Enemy/StalkerBrain.cs`).
 
+## Adding a room (teammates)
+
+1. Build the prefab: root at the floor centre, floor at y=0 with a collider, walls with colliders, one doorway in the middle of one wall at least 3.2 m wide and 3 m tall. Do not pre-rotate it; the generator rotates the room to meet the corridor.
+2. Project window: Create > CS462 > Room Template. Drag the prefab in, tick only the door side you built, min/max doors 1, untick generate walls/ceiling/props (keep floor on only if the prefab has no floor collider), choose an affinity (Any, SpawnOnly, ExitOnly).
+3. Add the template to the `templates` list of `Assets/LevelGen/Resources/DefaultLevelGenProfile.asset`. Weight sets how often it appears (Procedural is 4).
+4. Play. `CS462 > Headless Verify` reports a doorway that does not line up.
+
+The four stock templates (Procedural, SpawnRoom, EndRoom, TeammateRoom) are rewritten from code by `CS462 > Create Main Scene`; templates you add are kept.
+
+## Dropping in audio
+
+Clips in `Assets/Audio/Resources/<Ambience|Creaks|MonsterSteps|Music|Footsteps/Hard|Footsteps/Soft>` are picked up automatically; every slot has a synthesized fallback when the folder is empty.
+
 ## Docs
 
 - `LICENSES.md` — every third-party asset folder with its source, licence and receipt status. Nothing ships in a

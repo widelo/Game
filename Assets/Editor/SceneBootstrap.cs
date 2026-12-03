@@ -60,6 +60,8 @@ namespace Game.Editor
         public const string EndRoomPrefabPath = "Assets/RoomFolder/Prefabs/End Room.prefab";
         /// <summary>Padlock model hung on the exit gate.</summary>
         public const string PadlockPrefabPath = "Assets/Nollie Inward Game Assets/Padlock/Prefabs/Padlock.prefab";
+        /// <summary>Key pickup model (Fil). When missing, ObjectiveTracker builds its procedural gold key.</summary>
+        public const string KeyModelPath = "Assets/Prefabs/key.fbx";
 
         public const string SpawnTemplateName = "SpawnRoom";
         public const string EndTemplateName = "EndRoom";
@@ -608,6 +610,9 @@ namespace Game.Editor
             SetObject(so, "builder", builder);
             SetObject(so, "player", player);
             SetObject(so, "padlockPrefab", padlock);
+            var keyModel = AssetDatabase.LoadAssetAtPath<GameObject>(KeyModelPath);
+            if (keyModel == null) UnityEngine.Debug.LogWarning($"[SceneBootstrap] key model {KeyModelPath} not found - procedural gold key stays");
+            SetObject(so, "keyPrefab", keyModel);
             so.ApplyModifiedPropertiesWithoutUndo();
 
             var hudType = FindType(ObjectiveHudTypeName);
@@ -620,7 +625,7 @@ namespace Game.Editor
             }
             else UnityEngine.Debug.LogWarning($"[SceneBootstrap] {ObjectiveHudTypeName} not found - no objective HUD");
 
-            UnityEngine.Debug.Log($"[SceneBootstrap] Objectives: tracker padlock={(padlock != null ? PadlockPrefabPath : "(red box)")} hud={hudType != null}");
+            UnityEngine.Debug.Log($"[SceneBootstrap] Objectives: tracker padlock={(padlock != null ? PadlockPrefabPath : "(red box)")} hud={hudType != null} key={(keyModel != null ? KeyModelPath : "(procedural)")}");
         }
 
         static void ConfigureProcedural(ScriptableObject asset)
@@ -877,12 +882,22 @@ namespace Game.Editor
                 UnityEngine.Debug.LogWarning("[SceneBootstrap] profile has no serialized array 'templates' - templates not wired up.");
                 return;
             }
-            var wanted = templates.Where(t => t != null).ToArray();
-            list.arraySize = wanted.Length;
-            for (int i = 0; i < wanted.Length; i++)
+            // Our four templates come first; any template a teammate added to the profile by hand is KEPT after
+            // them, so adding a room is "create a Room Template asset, drag it into the profile" and nothing else.
+            var wanted = templates.Where(t => t != null).ToList();
+            var ours = new HashSet<UnityEngine.Object>(wanted);
+            for (int i = 0; i < list.arraySize; i++)
+            {
+                var existing = list.GetArrayElementAtIndex(i).objectReferenceValue;
+                if (existing != null && !ours.Contains(existing) && !wanted.Contains(existing as ScriptableObject))
+                    wanted.Add((ScriptableObject)existing);
+            }
+            list.arraySize = wanted.Count;
+            for (int i = 0; i < wanted.Count; i++)
                 list.GetArrayElementAtIndex(i).objectReferenceValue = wanted[i];
             so.ApplyModifiedPropertiesWithoutUndo();
-            UnityEngine.Debug.Log($"[SceneBootstrap] profile templates = {string.Join(", ", wanted.Select(t => t.name))}");
+            UnityEngine.Debug.Log($"[SceneBootstrap] profile templates = {string.Join(", ", wanted.Select(t => t.name))}" +
+                                  (wanted.Count > templates.Count(t => t != null) ? " (teammate templates kept)" : ""));
         }
 
         static ScriptableObject LoadOrCreate(string path, Type type)

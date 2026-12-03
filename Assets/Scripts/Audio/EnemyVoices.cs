@@ -1,4 +1,4 @@
-// Gives every enemy a voice as the director discovers it (enemies spawn after the level, and again after
+// Gives every enemy a voice (and StalkerFootsteps) as the director discovers it (enemies spawn after the level, and again after
 // every rebuild, so discovery is continuous rather than a one-off scan).
 using CS462.StalkerAI;
 using Game.Enemy;
@@ -17,7 +17,9 @@ namespace Game.Audio
 
         void Attach(Component enemy)
         {
-            if (enemy == null || enemy.GetComponent<EnemyVoice>() != null) return;
+            if (enemy == null) return;
+            if (enemy.GetComponent<StalkerFootsteps>() == null) enemy.gameObject.AddComponent<StalkerFootsteps>();
+            if (enemy.GetComponent<EnemyVoice>() != null) return;
             var voice = enemy.gameObject.AddComponent<EnemyVoice>();
             if (enemy is StalkerBoss boss) voice.Bind(boss);
             else if (enemy is EnemyAgent agent) voice.Bind(agent);
