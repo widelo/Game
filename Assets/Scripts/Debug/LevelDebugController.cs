@@ -66,15 +66,21 @@ namespace Game.Debug
             if (cc != null) cc.enabled = wasEnabled;
         }
 
+        void Awake()
+        {
+            if (!DevTools.Enabled) showHud = false; // release build: no seed / room debug overlay
+        }
+
         void Update()
         {
-            if (builder == null) return;
+            if (builder == null || !DevTools.Enabled) return;
 
             if (Input.GetKeyDown(KeyCode.R)) builder.Rebuild();
             else if (Input.GetKeyDown(KeyCode.N)) builder.Build(CurrentSeed() + 1);
             else if (Input.GetKeyDown(KeyCode.P)) builder.Build(CurrentSeed() - 1);
             else if (Input.GetKeyDown(KeyCode.F1)) showHud = !showHud;
             else if (Input.GetKeyDown(KeyCode.L)) ApplyLightsDebug(!lightsDebug);
+            else if (Input.GetKeyDown(KeyCode.F2)) MovementPace.Toggle();
         }
 
         /// <summary>Flat-lights every Light under the builder, remembering the authored values so L toggles back.</summary>
@@ -223,16 +229,18 @@ namespace Game.Debug
 
             sb.AppendLine(MovementLine());
             sb.AppendLine("lights debug: " + (lightsDebug ? "ON" : "off"));
+            sb.AppendLine(string.Format("pace: {0} ({1:P0} player + stalker speed)",
+                                        MovementPace.IsSlow ? "SLOW" : "normal", MovementPace.Scale));
 
             sb.AppendLine();
             sb.AppendLine("[R] rebuild  [N] seed+1  [P] seed-1");
-            sb.AppendLine("[L] flat lights  [F1] hud  [Esc] cursor");
+            sb.AppendLine("[L] flat lights  [F1] hud  [F2] pace  [Esc] cursor");
             sb.AppendLine("[Tab] overhead view (WASD pan, scroll zoom, Home refit)");
             sb.AppendLine("WASD  [Shift] sprint  [Space] jump");
             sb.AppendLine("[Ctrl/C] crouch (sprint+crouch = slide)");
 
-            GUI.Box(new Rect(8f, 8f, 320f, 288f), GUIContent.none);
-            GUI.Label(new Rect(16f, 14f, 304f, 276f), sb.ToString());
+            GUI.Box(new Rect(8f, 8f, 320f, 306f), GUIContent.none);
+            GUI.Label(new Rect(16f, 14f, 304f, 294f), sb.ToString());
         }
     }
 }

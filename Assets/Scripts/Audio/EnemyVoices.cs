@@ -38,6 +38,9 @@ namespace Game.Audio
         public float growlVolume = 0.9f;
         public float shriekVolume = 0.7f;
 
+        /// <summary>Seconds after any stalker's shriek before another stalker may shriek.</summary>
+        const float SharedShriekCooldown = 4f;
+
         public Mood Current { get; private set; } = Mood.Search;
         public AudioSource Source { get; private set; }
 
@@ -123,7 +126,8 @@ namespace Game.Audio
             if (!_shriekedThisChase && d != null)
             {
                 _shriekedThisChase = true;
-                d.Play2D(ProceduralClips.Shriek(), shriekVolume, AudioBus.Enemy);
+                if (d.TryClaimShriek(SharedShriekCooldown))
+                    d.Play2D(ProceduralClips.Shriek(), shriekVolume, AudioBus.Enemy);
             }
             _nextBreath = Time.time + Random.Range(breathInterval.x, breathInterval.y);
         }

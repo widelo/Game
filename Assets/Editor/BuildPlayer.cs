@@ -23,8 +23,18 @@ namespace Game.Editor
         const string DefaultOutput = "Build/Win64/CS462Game.exe";
         const string ZipName = "CS462Game-Win64-demo.zip";
 
+        /// <summary>Demo hand-off player: compiled with GAME_DEV_TOOLS, so R/N/P/L/F1/F2/Tab and the debug HUDs work.</summary>
         [MenuItem("CS462/Build Windows64 Player")]
         public static void Windows64() => Build(BuildTarget.StandaloneWindows64, DefaultOutput, ZipName);
+
+        /// <summary>
+        /// Release player: the same build without GAME_DEV_TOOLS, so the dev keys and debug HUDs are compiled out
+        /// (Game.Player.DevTools). Build/Win64-Release/CS462Game.exe, zipped to Build/CS462Game-Win64-release.zip.
+        /// BUILD_OUT still overrides the output path.
+        /// </summary>
+        [MenuItem("CS462/Build Windows64 Release")]
+        public static void Windows64Release() =>
+            Build(BuildTarget.StandaloneWindows64, "Build/Win64-Release/CS462Game.exe", "CS462Game-Win64-release.zip", devTools: false);
 
         /// <summary>
         /// macOS player (Intel + Apple Silicon universal). Needs the "Mac Build Support (Mono)" module installed
@@ -38,7 +48,7 @@ namespace Game.Editor
         [MenuItem("CS462/Build WebGL Player")]
         public static void WebGL() => Build(BuildTarget.WebGL, "Build/WebGL", "CS462Game-WebGL-demo.zip");
 
-        static void Build(BuildTarget target, string defaultOutput, string zipName)
+        static void Build(BuildTarget target, string defaultOutput, string zipName, bool devTools = true)
         {
             string output = System.Environment.GetEnvironmentVariable("BUILD_OUT");
             if (string.IsNullOrWhiteSpace(output)) output = defaultOutput;
@@ -76,7 +86,7 @@ namespace Game.Editor
                 .Select(s => s.path)
                 .ToArray();
 
-            UnityEngine.Debug.Log($"[BuildPlayer] target={target} out={absolute} " +
+            UnityEngine.Debug.Log($"[BuildPlayer] target={target} out={absolute} devTools={devTools} " +
                                   $"scenes={scenes.Length} [{string.Join(", ", scenes)}]");
 
             if (scenes.Length == 0)
@@ -96,6 +106,8 @@ namespace Game.Editor
                 // Deliberately not BuildOptions.Development: this is the shippable player, so no script
                 // debugging, no profiler and no development console.
                 options = BuildOptions.None,
+                // Dev keys and debug HUDs (Game.Player.DevTools) stay in the demo hand-off, out of the release.
+                extraScriptingDefines = devTools ? new[] { "GAME_DEV_TOOLS" } : Array.Empty<string>(),
             };
 
             BuildReport report = BuildPipeline.BuildPlayer(options);
@@ -110,7 +122,7 @@ namespace Game.Editor
                 UnityEngine.Debug.Log(line);
                 // WebGL's output path IS the folder to ship; for an .exe or .app the folder that holds it is.
                 string demoDir = target == BuildTarget.WebGL ? absolute : directory;
-                PackageDemo(demoDir, zipName);
+                PackageDemo(demoDir, zipName, devTools);
                 EditorApplication.Exit(0);
                 return;
             }
@@ -122,12 +134,12 @@ namespace Game.Editor
         // ------------------------------------------------------------------ demo packaging
 
         /// <summary>README-DEMO.txt into the build folder, then the folder zipped next to it. Never throws.</summary>
-        static void PackageDemo(string outDir, string zipName)
+        static void PackageDemo(string outDir, string zipName, bool devTools)
         {
             try
             {
                 string readme = Path.Combine(outDir, "README-DEMO.txt");
-                File.WriteAllText(readme, DemoReadme().Replace("\n", "\r\n"));
+                File.WriteAllText(readme, DemoReadme(devTools).Replace("\n", "\r\n"));
                 UnityEngine.Debug.Log($"[BuildPlayer] wrote {readme}");
             }
             catch (Exception e)
@@ -208,8 +220,8 @@ namespace Game.Editor
             return null;
         }
 
-        static string DemoReadme() =>
-$@"CS462 Game - intermediate demo build ({DateTime.Now:yyyy-MM-dd})
+        static string DemoReadme(bool devTools) =>
+$@"CS462 Game - {(devTools ? "intermediate demo build" : "release build (no developer keys)")} ({DateTime.Now:yyyy-MM-dd})
 ==================================================
 
 RUN
@@ -222,22 +234,32 @@ WHAT YOU ARE SEEING
   Furniture and corridor lights use our teammates' imported models where a mapping exists (hospital beds,
   gurneys, chairs, LED corridor strips); everything else is built from placeholder primitives.
   One room is a teammate's hand-built prefab room placed inside the generated level.
-  The monster is a placeholder model with placeholder AI: it spawns in the room farthest from you and
-  walks the NavMesh towards you.
-  If the monster catches you, you respawn at the green cube.
-
+  Three stalkers hunt each floor. Each starts in its own room, spread across the level, then patrols,
+  listens for your footsteps (sprinting is loud) and chases on sight. The level is dark and foggy on
+  purpose: you see roughly one room ahead, they see further.
+  If a stalker catches you, its face fills the screen with a scream and you respawn at the green cube.
+  A run has 3 lives. Lose all three and the run is over: Enter starts a new run on floor 1.
+  Find the 3 keys (they hum louder as you get close), then reach the exit to go down a floor.
+  Deeper floors bring more stalkers, slightly
+  faster, and darker rooms. Your best floor is remembered.
+{(devTools ? @"
+PLAYTEST: F2 toggles the pace. Normal = player and stalkers at full speed; SLOW = both at 85%.
+  Try a floor at each and tell us which plays better. The HUD (F1) shows the current pace.
+" : "")}
 CONTROLS
   WASD / mouse     move / look
   Shift            sprint
   Space            jump
   Ctrl or C        crouch (sprint + crouch = slide)
   Esc              release / recapture the mouse
-  R                rebuild the level with the same seed
+  Enter / Q        new run / quit (on the RUN OVER screen)
+{(devTools ? @"  R                rebuild the level with the same seed
   N / P            next / previous seed (new layout)
   L                flat-light everything (see through the dark)
   F1               toggle the HUD
+  F2               toggle pace: normal / slow (player and stalkers at 85%)
   Tab              overhead map - WASD pans, scroll zooms, Home refits
-
+" : "")}
 PLATFORM NOTES
   Windows: unzip, run CS462Game.exe. If SmartScreen warns, choose ""More info"" > ""Run anyway"" (unsigned build).
   macOS:   extract the .tar.gz (double-click), then right-click CS462Game.app > Open the first time
@@ -250,7 +272,7 @@ PLATFORM NOTES
 KNOWN LIMITS
   - No textures on generated geometry (floors, walls, ceilings are flat colours).
   - The teammate's prefab room is sealed: it has no doorway yet, so you cannot get inside it.
-  - Placeholder enemy model and behaviour; no sound, no win/lose screen beyond the respawn.
+  - Placeholder enemy model and behaviour; no music; no main menu, pause or settings yet.
 ";
     }
 }

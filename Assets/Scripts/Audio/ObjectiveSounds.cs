@@ -15,6 +15,13 @@ namespace Game.Audio
         public float escapeVolume = 0.7f;
         public float caughtVolume = 0.9f;
 
+        /// <summary>Set while something else (the jumpscare) owns the stalker-hit sound, so the Caught sting does
+        /// not stack on top of it. Game.Audio cannot reference that assembly, so the owner sets this flag.</summary>
+        public static bool StalkerHitStingReplaced { get; set; }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics() => StalkerHitStingReplaced = false; // domain reload is off
+
         AudioDirector _director;
         ObjectiveTracker _tracker;
         float _lastCaught = float.NegativeInfinity;
@@ -71,7 +78,12 @@ namespace Game.Audio
         void HookEnemy(Component enemy)
         {
             if (enemy is EnemyAgent agent) agent.OnEnemyEvent += HandleAgentEvent;
-            else if (enemy is StalkerBoss boss) boss.onAttackHit.AddListener(PlayCaught);
+            else if (enemy is StalkerBoss boss) boss.onAttackHit.AddListener(PlayStalkerHit);
+        }
+
+        void PlayStalkerHit()
+        {
+            if (!StalkerHitStingReplaced) PlayCaught();
         }
 
         void HandleAgentEvent(EnemyAgent agent, string e)

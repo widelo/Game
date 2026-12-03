@@ -13,7 +13,13 @@ namespace Game.Editor
 {
     public static class DemoSettings
     {
+        // Placeholders until the team picks the game's name. companyName is part of the save path
+        // (%USERPROFILE%\AppData\LocalLow\<company>\<product>) and of the PlayerPrefs registry key, so change both
+        // before anything players keep is saved; today that is only the best floor (Game.Run.RunDirector).
         public const string ProductName = "CS462 Game";
+        public const string CompanyName = "CS462 Team";
+        /// <summary>Default icon for every platform: a 512 px crop of the jumpscare art.</summary>
+        public const string IconPath = "Assets/Art/Icon/icon.png";
         const int Width = 1600;
         const int Height = 900;
 
@@ -36,7 +42,20 @@ namespace Game.Editor
 
             if (PlayerSettings.productName != ProductName)
             { changes.Add($"productName '{PlayerSettings.productName}' -> '{ProductName}'"); PlayerSettings.productName = ProductName; }
-            // companyName is deliberately left as the project already has it.
+            if (PlayerSettings.companyName != CompanyName)
+            { changes.Add($"companyName '{PlayerSettings.companyName}' -> '{CompanyName}'"); PlayerSettings.companyName = CompanyName; }
+
+            var icon = AssetDatabase.LoadAssetAtPath<Texture2D>(IconPath);
+            if (icon == null) UnityEngine.Debug.LogWarning($"[DemoSettings] no icon at {IconPath}; default icon left as is");
+            else
+            {
+                Texture2D[] icons = PlayerSettings.GetIcons(NamedBuildTarget.Unknown, IconKind.Any);
+                if (icons == null || icons.Length == 0 || icons[0] != icon)
+                {
+                    PlayerSettings.SetIcons(NamedBuildTarget.Unknown, new[] { icon }, IconKind.Any);
+                    changes.Add($"default icon -> {IconPath}");
+                }
+            }
 
             if (PlayerSettings.defaultScreenWidth != Width || PlayerSettings.defaultScreenHeight != Height)
             {

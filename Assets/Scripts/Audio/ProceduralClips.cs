@@ -1,10 +1,12 @@
-// Every sound in the game, synthesized at runtime with AudioClip.Create - there are no audio files.
+// Every sound in the game, synthesized at runtime with AudioClip.Create. The one exception is the player's
+// footsteps: PlayerFootsteps prefers recorded clips from Resources/Footsteps and only uses Footstep() here when
+// that folder is empty.
 //
 // All synthesis is deterministic (a fixed-seed xorshift per clip), so a clip sounds the same on every run.
 // Clips are generated lazily on first request and cached by name. Sounds that want variety (Creak, Footstep)
 // are cached as a small bank of seeded variants and a call picks one at random.
 //
-// Cost: roughly 1.1 M samples in total (the stereo drone is most of it); WarmAll() logs the total once.
+// Cost: roughly 1.5 M samples in total (the stereo drone and the stereo key shimmer are most of it); WarmAll() logs the total once.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -42,7 +44,7 @@ namespace Game.Audio
             return Get("Creak_" + v, () => SynthCreak("Creak_" + v, 1000 + v));
         }
 
-        /// <summary>A footstep. hard = tile (bright), soft = carpet-ish (dull). Random variant.</summary>
+        /// <summary>A soft heel-toe footstep. hard = tile, soft = carpet-ish (duller). Random variant.</summary>
         public static AudioClip Footstep(bool hard)
         {
             int v = Picker.Next(FootstepVariants);
@@ -58,6 +60,10 @@ namespace Game.Audio
         public static AudioClip GateUnlock() => Get("GateUnlock", () => SynthGateUnlock("GateUnlock"));
         public static AudioClip EscapeSting() => Get("EscapeSting", () => SynthEscape("EscapeSting"));
         public static AudioClip Caught() => Get("Caught", () => SynthCaught("Caught"));
+        /// <summary>Airy, sparkling major-chord hum that marks a key, stereo, exactly periodic so it loops seamlessly.</summary>
+        public static AudioClip KeyShimmerLoop() => Get("KeyShimmer", () => SynthKeyShimmer("KeyShimmer"));
+        /// <summary>Short soft square blip for the chat prompt's typewriter.</summary>
+        public static AudioClip ChatBlip() => Get("ChatBlip", () => SynthChatBlip("ChatBlip"));
 
         /// <summary>Generates every clip and variant (cheap; avoids a hitch on the first footstep). Logs the total once.</summary>
         public static void WarmAll()
@@ -70,6 +76,7 @@ namespace Game.Audio
                 Get("StepSoft_" + v, () => SynthFootstep("StepSoft_" + v, false, 3000 + v));
             }
             Heartbeat(); Breath(); Growl(); Shriek(); KeyChime(); GateUnlock(); EscapeSting(); Caught();
+            KeyShimmerLoop(); ChatBlip();
             if (!_loggedTotal)
             {
                 _loggedTotal = true;
@@ -183,28 +190,58 @@ namespace Game.Audio
             return Make(name, d, 1);
         }
 
+        // Fallback step for when no recorded clips are present: a heel strike, then a softer toe 35-60 ms later,
+        // each a dull 80-160 Hz thump with a little heavily lowpassed grit, then a faint scuff as the sole rolls.
+        // Everything sits below ~1.2 kHz and every onset ramps in over 4 ms, so it reads as a shoe, not a click.
+        // hard = tile/linoleum, soft = carpet (lower, duller, less grit).
         static AudioClip SynthFootstep(string name, bool hard, int seed)
         {
             var rng = new Rng(seed);
-            int n = Samples(0.09f);
-            int attack = Samples(0.002f);
+            int n = Samples(0.16f + 0.04f * rng.Next01());
             var d = new float[n];
-            float cutoff = hard ? 3200f + 900f * rng.Next01() : 650f + 250f * rng.Next01();
-            float tau = hard ? 0.016f : 0.024f;
-            float lp1 = 0f, lp2 = 0f, a = OnePoleCoeff(cutoff);
-            float thumpHz = hard ? 110f + 30f * rng.Next01() : 70f + 20f * rng.Next01();
-            for (int i = 0; i < n; i++)
+            float heelToToe = 0.035f + 0.025f * rng.Next01();
+            float bodyHz = (hard ? 115f : 85f) + 30f * rng.Next01();
+            float gritHz = (hard ? 800f : 450f) + 200f * rng.Next01();
+            float grit = hard ? 9f : 4.5f;
+            AddFootfall(d, 0f, 1f, bodyHz, gritHz, grit, ref rng);
+            AddFootfall(d, heelToToe, 0.5f + 0.15f * rng.Next01(), bodyHz * 1.1f, gritHz * 1.15f, grit * 1.2f, ref rng);
+
+            var bp = new Biquad();
+            bp.SetBandPass(hard ? 650f : 400f, 0.8f);
+            int scuffAt = Samples(heelToToe + 0.01f);
+            float scuff = (hard ? 0.35f : 0.25f) * (0.7f + 0.6f * rng.Next01());
+            for (int i = scuffAt; i < n; i++)
+            {
+                float t = (i - scuffAt) / (float)SampleRate;
+                float env = Mathf.Min(1f, t / 0.02f) * Mathf.Exp(-t / 0.04f);
+                d[i] += scuff * env * bp.Process(rng.NextSigned());
+            }
+
+            int fade = Mathf.Min(n, Samples(0.02f));         // the tail always lands on silence
+            for (int i = 0; i < fade; i++) d[n - 1 - i] *= i / (float)fade;
+            Normalize(d, 0.6f);
+            return Make(name, d, 1);
+        }
+
+        /// <summary>One foot contact: a thump that settles slightly in pitch plus triple-lowpassed noise grit.</summary>
+        static void AddFootfall(float[] d, float at, float gain, float bodyHz, float gritHz, float grit, ref Rng rng)
+        {
+            int start = Samples(at);
+            int len = Mathf.Min(d.Length - start, Samples(0.16f));
+            float a = OnePoleCoeff(gritHz), lp1 = 0f, lp2 = 0f, lp3 = 0f;
+            double phase = 0;
+            for (int i = 0; i < len; i++)
             {
                 float t = i / (float)SampleRate;
-                float env = i < attack ? i / (float)attack : Mathf.Exp(-(t - 0.002f) / tau);
+                float r = Mathf.Min(1f, t / 0.004f);
+                float ramp = r * r * (3f - 2f * r);
+                phase += bodyHz * (1f + 0.3f * Mathf.Exp(-t / 0.012f)) / SampleRate;
+                float body = Mathf.Sin(2f * Mathf.PI * (float)(phase - Math.Floor(phase))) * Mathf.Exp(-t / 0.025f);
                 lp1 += a * (rng.NextSigned() - lp1);
                 lp2 += a * (lp1 - lp2);
-                float noise = hard ? lp1 : lp2;
-                float thump = Mathf.Sin(2f * Mathf.PI * thumpHz * t) * Mathf.Exp(-t / 0.03f) * (hard ? 0.3f : 0.6f);
-                d[i] = (noise * (hard ? 1f : 2.2f) + thump) * env;
+                lp3 += a * (lp2 - lp3);
+                d[start + i] += gain * ramp * (body + lp3 * grit * Mathf.Exp(-t / 0.015f));
             }
-            Normalize(d, hard ? 0.85f : 0.7f);
-            return Make(name, d, 1);
         }
 
         static AudioClip SynthHeartbeat(string name)
@@ -313,6 +350,89 @@ namespace Game.Audio
                 }
             }
             Normalize(d, 0.6f);
+            return Make(name, d, 1);
+        }
+
+        public const float KeyShimmerSeconds = 4f;
+
+        // A 4 s stereo loop with no seam: every steady oscillator runs a whole number of cycles in the loop (all
+        // frequencies are multiples of 0.25 Hz), the sparkles wrap around the end into the start, and the airy noise
+        // swell is enveloped to silence at both ends.
+        //   pad:      A major (A4 C#5 E5 A5 E6), each note two partials with a slow tremolo, the left and right
+        //             channels detuned 0.75 Hz apart so the chord beats and shimmers;
+        //   sparkles: 18 inharmonic bell pings from an A major pentatonic two octaves up, panned at random;
+        //   air:      band-passed noise around 6 kHz that swells and fades once per loop.
+        static AudioClip SynthKeyShimmer(string name)
+        {
+            int n = Samples(KeyShimmerSeconds);
+            var d = new float[n * 2];
+            float[] hz = { 440f, 554.25f, 659.25f, 880f, 1318.5f };
+            float[] gain = { 0.9f, 0.7f, 0.75f, 0.5f, 0.28f };
+            float[] lfo = { 0.25f, 0.5f, 0.75f, 0.5f, 1.0f };
+            const float detune = 0.75f;
+            for (int i = 0; i < n; i++)
+            {
+                float t = i / (float)SampleRate;
+                float l = 0f, r = 0f;
+                for (int k = 0; k < hz.Length; k++)
+                {
+                    float trem = 0.65f + 0.35f * Mathf.Sin(2f * Mathf.PI * lfo[k] * t + k * 1.7f);
+                    float fl = hz[k] - detune, fr = hz[k] + detune;
+                    l += gain[k] * trem * (Mathf.Sin(2f * Mathf.PI * fl * t) + 0.22f * Mathf.Sin(2f * Mathf.PI * 2f * fl * t));
+                    r += gain[k] * trem * (Mathf.Sin(2f * Mathf.PI * fr * t) + 0.22f * Mathf.Sin(2f * Mathf.PI * 2f * fr * t));
+                }
+                d[2 * i] = l * 0.12f;
+                d[2 * i + 1] = r * 0.12f;
+            }
+
+            var rng = new Rng(5150);
+            float[] bells = { 1760f, 1975.5f, 2217.5f, 2637f, 2960f, 3520f };
+            int ping = Samples(0.9f);
+            for (int b = 0; b < 18; b++)
+            {
+                int start = (int)(rng.Next01() * n);
+                float f = bells[(int)(rng.Next01() * bells.Length) % bells.Length];
+                float pan = rng.Next01();
+                float amp = 0.12f + 0.1f * rng.Next01();
+                for (int j = 0; j < ping; j++)
+                {
+                    float t = j / (float)SampleRate;
+                    float attack = Mathf.Min(1f, t / 0.002f);
+                    float v = attack * (Mathf.Exp(-t / 0.2f) * Mathf.Sin(2f * Mathf.PI * f * t)
+                                        + 0.4f * Mathf.Exp(-t / 0.09f) * Mathf.Sin(2f * Mathf.PI * 2.76f * f * t)
+                                        + 0.15f * Mathf.Exp(-t / 0.05f) * Mathf.Sin(2f * Mathf.PI * 5.4f * f * t));
+                    int idx = (start + j) % n;
+                    d[2 * idx] += amp * v * (1f - pan);
+                    d[2 * idx + 1] += amp * v * pan;
+                }
+            }
+
+            var bpL = new Biquad(); bpL.SetBandPass(6000f, 1.4f);
+            var bpR = new Biquad(); bpR.SetBandPass(6400f, 1.4f);
+            for (int i = 0; i < n; i++)
+            {
+                float env = 0.5f - 0.5f * Mathf.Cos(2f * Mathf.PI * i / n); // 0 at both ends of the loop
+                d[2 * i] += 0.22f * env * bpL.Process(rng.NextSigned());
+                d[2 * i + 1] += 0.22f * env * bpR.Process(rng.NextSigned());
+            }
+            Normalize(d, 0.55f);
+            return Make(name, d, 2);
+        }
+
+        static AudioClip SynthChatBlip(string name)
+        {
+            int n = Samples(0.045f);
+            var d = new float[n];
+            const float f = 620f;
+            for (int i = 0; i < n; i++)
+            {
+                float t = i / (float)SampleRate;
+                float env = Mathf.Min(1f, t / 0.002f) * Mathf.Exp(-t / 0.018f);
+                // The first three odd harmonics of a square: retro, but not harsh.
+                d[i] = env * (Mathf.Sin(2f * Mathf.PI * f * t) + 0.33f * Mathf.Sin(2f * Mathf.PI * 3f * f * t)
+                              + 0.2f * Mathf.Sin(2f * Mathf.PI * 5f * f * t));
+            }
+            Normalize(d, 0.45f);
             return Make(name, d, 1);
         }
 

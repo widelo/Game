@@ -197,7 +197,17 @@ namespace Game.Editor
             // ---- core loop: keys, locked exit, next floor ----
             AddObjectives(builder, playerGo.transform);
 
-            // Fog and ambient are owned by LevelBuilder at Build() time now, so they are NOT set here.
+            // LevelBuilder owns fog and ambient at Build() time. The profile's values are ALSO stamped into the
+            // saved scene: with "Automatic" fog stripping, a build whose scenes are all saved with fog off loses the
+            // fog shader variants, so runtime fog would show in the Editor but not in the Windows/WebGL builds.
+            var atmosphere = profile as LevelGen.Unity.LevelGenProfile;
+            if (atmosphere == null)
+                atmosphere = Resources.Load<LevelGen.Unity.LevelGenProfile>(LevelGen.Unity.LevelBuilder.DefaultProfileResourceName);
+            if (atmosphere != null)
+                LevelGen.Unity.LightRig.ApplyRenderSettings(atmosphere.ambientLight, atmosphere.fogEnabled,
+                                                            atmosphere.fogColor, atmosphere.fogDensity,
+                                                            atmosphere.reflectionIntensity);
+
             // The sun is only a faint blue wash; the builder's fixtures do the lighting (and may kill it outright).
             var sun = FindDirectionalLight(scene);
             if (sun != null)

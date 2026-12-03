@@ -22,11 +22,15 @@ namespace LevelGen.Unity
         /// Flat very dark ambient + dense exponential-squared fog. The fog is what hides the far end of a
         /// corridor and makes a single working lamp read as the only thing in the world.
         /// </summary>
-        public static void ApplyRenderSettings(Color ambient, bool fogEnabled, Color fogColor, float fogDensity)
+        /// <param name="reflectionIntensity">Strength of the default (skybox) environment reflection. Indoors there is
+        /// no sky, but at 1 it still paints every floor and wall with a blue-grey sheen that no lamp casts.</param>
+        public static void ApplyRenderSettings(Color ambient, bool fogEnabled, Color fogColor, float fogDensity,
+                                               float reflectionIntensity = 1f)
         {
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
             RenderSettings.ambientLight = ambient;
             RenderSettings.ambientIntensity = 1f;
+            RenderSettings.reflectionIntensity = Mathf.Clamp01(reflectionIntensity);
 
             RenderSettings.fog = fogEnabled;
             RenderSettings.fogMode = FogMode.ExponentialSquared;
@@ -55,8 +59,18 @@ namespace LevelGen.Unity
         /// One fixture. <paramref name="yawDeg"/> orients elongated fixtures (corridor strips) along the
         /// corridor; it is ignored by the radially symmetric ones.
         /// </summary>
+        /// <summary>
+        /// Emission gain for a fixture whose light is scaled by <paramref name="intensityScale"/>: dimmed lights get
+        /// dimmer housings, but brightening never pushes the glow past the authored gain.
+        /// </summary>
+        public static float ScaledEmissionGain(float intensityScale) =>
+            EmissionGain * Mathf.Clamp01(intensityScale);
+
+        /// <param name="intensityScale">Multiplier on the layout's intensity (LevelGenProfile.lightIntensityScale).</param>
+        /// <param name="rangeScale">Multiplier on the layout's range (LevelGenProfile.lightRangeScale).</param>
         public static GameObject BuildFixture(Transform parent, LightSource src, int index,
-                                              float ceilingHeight, LevelMaterials mats, float yawDeg)
+                                              float ceilingHeight, LevelMaterials mats, float yawDeg,
+                                              float intensityScale = 1f, float rangeScale = 1f)
         {
             if (src == null) return null;
 
@@ -128,9 +142,10 @@ namespace LevelGen.Unity
             var light = bulb.AddComponent<Light>();
             light.type = UnityEngine.LightType.Point;
             light.color = tint;
-            light.range = Mathf.Max(0.5f, (float)src.Range);
-            light.intensity = Mathf.Max(0f, (float)src.Intensity);
+            light.range = Mathf.Max(0.5f, (float)src.Range * Mathf.Max(0f, rangeScale));
+            light.intensity = Mathf.Max(0f, (float)src.Intensity * Mathf.Max(0f, intensityScale));
             light.renderMode = LightRenderMode.Auto;
+            float gain = ScaledEmissionGain(intensityScale);
 
             if (src.Type == CoreLightType.CeilingLamp)
             {
@@ -156,12 +171,12 @@ namespace LevelGen.Unity
             }
             else
             {
-                block.SetColor("_EmissionColor", tint * EmissionGain);
+                block.SetColor("_EmissionColor", tint * gain);
                 for (int i = 0; i < renderers.Length; i++) renderers[i].SetPropertyBlock(block);
 
                 if (src.Flicker)
                     root.AddComponent<LightFlicker>()
-                        .Configure(light, renderers, light.intensity, tint, EmissionGain);
+                        .Configure(light, renderers, light.intensity, tint, gain);
             }
 
             return root;
@@ -210,16 +225,18 @@ namespace LevelGen.Unity
         ///  * finally offsets the root by <see cref="LightPrefabEntry.mountOffset"/> in the yawed frame.
         /// </summary>
         public static GameObject BuildFixtureFromPrefab(Transform parent, LightSource src, int index,
-                                                        LightPrefabEntry entry, float ceilingHeight, float yawDeg)
+                                                        LightPrefabEntry entry, float ceilingHeight, float yawDeg,
+                                                        float intensityScale = 1f, float rangeScale = 1f)
         {
             if (entry == null) return null;
             return BuildFixtureFromPrefabCore(parent, src, index, entry.prefab, ceilingHeight, entry.applyDataToLight,
-                                              yawDeg, entry);
+                                              yawDeg, entry, intensityScale, rangeScale);
         }
 
         static GameObject BuildFixtureFromPrefabCore(Transform parent, LightSource src, int index,
                                                      GameObject prefab, float ceilingHeight,
-                                                     bool applyDataToLight, float yawDeg, LightPrefabEntry entry)
+                                                     bool applyDataToLight, float yawDeg, LightPrefabEntry entry,
+                                                     float intensityScale = 1f, float rangeScale = 1f)
         {
             if (src == null || prefab == null) return null;
 
@@ -261,6 +278,14 @@ namespace LevelGen.Unity
                 tint = light.color;
             }
 
+            // Level-wide dimming applies to every light the prefab carries, data-driven or authored.
+            float iScale = Mathf.Max(0f, intensityScale), rScale = Mathf.Max(0f, rangeScale);
+            foreach (Light l in root.GetComponentsInChildren<Light>(true))
+            {
+                l.intensity *= iScale;
+                l.range = Mathf.Max(0.5f, l.range * rScale);
+            }
+
             light.enabled = src.Enabled;
 
             MeshRenderer[] renderers = CollectEmissiveRenderers(root);
@@ -268,7 +293,7 @@ namespace LevelGen.Unity
             {
                 if (src.Flicker)
                     root.AddComponent<LightFlicker>()
-                        .Configure(light, renderers, light.intensity, tint, EmissionGain);
+                        .Configure(light, renderers, light.intensity, tint, ScaledEmissionGain(intensityScale));
             }
             else if (renderers.Length > 0)
             {

@@ -1,13 +1,15 @@
 // Procedural "life" for rigid, unrigged enemy models (the boss is a static OBJ with no skeleton and no clips).
 // Sits on the enemy ROOT, never touches the root itself (the AI owns it), and only animates the visual child:
-// breathing, a speed-driven walk bob/sway, forward lean, smooth facing, random twitches, a proximity lunge
-// (anticipation -> strike -> recover) and a weeping-angel freeze, plus a per-instance dark material whose
-// emission pulses with the breath and flashes on the lunge strike.
+// breathing, forward lean, smooth facing, random twitches, a proximity lunge (anticipation -> strike -> recover)
+// and a weeping-angel freeze, plus a per-instance wet dark material whose emission pulses with the breath and
+// flashes on the lunge strike. The gait is not a rigid bob and sway: BlobBody swaps in a subdivided, smoothed copy
+// of the mesh and deforms it, so the body swells, writhes, sloshes behind its motion, heaves as it crawls and oozes
+// at the base (see BlobBody.cs). The transform pose here is layered on top of that deformation.
 //
 // Lunge timeline (seconds from trigger, offsets on the model child's local pose only):
 //   0.00-0.18 anticipation: scale.y x0.92, lean -8 deg, pull back 0.15 m along -facing
 //   0.18-0.30 strike:       scale.y x1.10, lean +18 deg, thrust 0.35 m along facing, emission flash
-//   0.30-0.65 recover:      ease back to the walk pose. Walk bob is suppressed throughout.
+//   0.30-0.65 recover:      ease back to the walk pose.
 // Fired by TriggerLunge() (mood provider / attack event), by Mood.Lunge, or by Mood.Hunt within lungeDistance
 // of the player. 1.2 s cooldown after a lunge ends; a lunge in progress is never restarted.
 //
@@ -31,10 +33,10 @@ namespace Game.Enemy
         // ---- tuning (spec values) ----
         const float BreathHzIdle = 0.4f, BreathHzAlert = 0.55f, BreathHzHunt = 1.1f;
         const float BreathAmplitude = 0.03f;                     // scale.y 1.00 .. 1.03
-        const float BobPerSpeed = 0.04f / 2f, MaxBob = 0.12f;    // 0.04 m * speed / 2
-        const float StepsPerMetre = 0.55f;                       // cadence proportional to speed
-        const float SwayDegrees = 2f, MaxLeanHunt = 10f, MaxLeanWalk = 3f;
+        const float StepsPerMetre = 0.55f;                       // gait cadence (drives BlobBody's heave)
+        const float MaxLeanHunt = 10f, MaxLeanWalk = 3f;
         const float AngularSpeed = 240f;
+        const float BlobCullDistance = 40f;                      // no mesh deformation beyond this from the player
         const float LungeAnticipation = 0.18f, LungeStrike = 0.12f, LungeRecover = 0.35f, LungeCooldown = 1.2f;
         const float LungeTotal = LungeAnticipation + LungeStrike + LungeRecover;
         const float AnticScaleY = 0.92f, AnticLean = -8f, AnticPull = -0.15f;
@@ -52,6 +54,8 @@ namespace Game.Enemy
 
         [Tooltip("Replace the model's materials with a per-instance dark URP Lit whose emission this component pulses.")]
         [SerializeField] bool overrideMaterial = true;
+        [Tooltip("Deform the mesh so the body undulates like a blob (needs Read/Write on the model import).")]
+        [SerializeField] bool blob = true;
         [Tooltip("In Hunt, the lunge fires when the player is within this horizontal distance (m).")]
         [SerializeField] float lungeDistance = 3f;
 
@@ -60,6 +64,14 @@ namespace Game.Enemy
         /// <summary>Must be set before the first frame (Start) to take effect.</summary>
         public bool OverrideMaterial { get => overrideMaterial; set => overrideMaterial = value; }
         public Transform Model => _model;
+        /// <summary>True when a mesh deformer is bound (false when blob is off or the model has no readable mesh).</summary>
+        public bool IsBlob => _blob != null;
+        /// <summary>Largest vertex displacement the blob wrote last tick, in mesh units (0 when not a blob).</summary>
+        public float BlobDisplacement => _blob != null ? _blob.LastMaxDisplacement : 0f;
+        /// <summary>How far the blob reached past the rest outline seen from above last tick (1 = on it; 0 when not a blob).</summary>
+        public float BlobOutlineGrowth => _blob != null ? _blob.LastOutlineGrowth : 0f;
+        /// <summary>Must be set before the first frame (Start) to take effect.</summary>
+        public bool BlobEnabled { get => blob; set => blob = value; }
         /// <summary>Smoothed horizontal speed of the root, m/s.</summary>
         public float Speed => _speed;
         public Mood CurrentMood => _mood;
@@ -77,6 +89,8 @@ namespace Game.Enemy
         Material _material;
         MaterialPropertyBlock _block;
         System.Random _rng;
+        BlobBody _blob;
+        int _seed;
 
         Vector3 _lastRootPos, _velocity;
         float _speed, _worldYaw, _lean, _breathPhase, _walkPhase, _rateJitter, _glowJitter;
@@ -90,6 +104,11 @@ namespace Game.Enemy
 
         static FirstPersonController s_player;
         static float s_nextPlayerLookup;
+
+        /// <summary>Domain reload is off: forget the previous play session's player and lookup time, or a lookup time
+        /// left from a long session would block the player lookup (and so the blob tick) in the next one.</summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics() { s_player = null; s_nextPlayerLookup = 0f; }
 
         /// <summary>The player, found once with FindAnyObjectByType and cached (re-looked-up at most 1/s while missing).</summary>
         internal static FirstPersonController Player
@@ -110,8 +129,8 @@ namespace Game.Enemy
             unchecked
             {
                 // Hash seed: name + instance id, so two enemies spawned in the same frame still differ.
-                int seed = (gameObject.name.GetHashCode() * 486187739) ^ GetEntityId().GetHashCode();
-                _rng = new System.Random(seed);
+                _seed = (gameObject.name.GetHashCode() * 486187739) ^ GetEntityId().GetHashCode();
+                _rng = new System.Random(_seed);
             }
             _rateJitter = Range(0.85f, 1.15f);
             _glowJitter = Range(0.85f, 1.1f);
@@ -137,6 +156,8 @@ namespace Game.Enemy
 
         void OnDestroy()
         {
+            _blob?.Dispose();
+            _blob = null;
             RestoreMaterials();
             if (_material != null) Destroy(_material);
         }
@@ -168,6 +189,8 @@ namespace Game.Enemy
 
             _renderers = model.GetComponentsInChildren<Renderer>(true);
             if (overrideMaterial) ApplyMaterial();
+            _blob?.Dispose();
+            _blob = blob ? BlobBody.Create(model, transform, _seed) : null;
             _glow = DimGlow;
             _bound = true;
             return true;
@@ -181,7 +204,7 @@ namespace Game.Enemy
             _material = new Material(shader) { name = "MonsterSkin (runtime)" };
             if (_material.HasProperty(BaseColorId)) _material.SetColor(BaseColorId, BodyColour);
             if (_material.HasProperty(ColorId)) _material.SetColor(ColorId, BodyColour);
-            if (_material.HasProperty(SmoothnessId)) _material.SetFloat(SmoothnessId, 0.2f);
+            if (_material.HasProperty(SmoothnessId)) _material.SetFloat(SmoothnessId, 0.62f); // wet, slick skin
             if (_material.HasProperty(MetallicId)) _material.SetFloat(MetallicId, 0f);
             if (_material.HasProperty(EmissionId))
             {
@@ -263,11 +286,11 @@ namespace Game.Enemy
             float breath01 = 0.5f * (1f + Mathf.Sin(_breathPhase));
             float scaleY = 1f + BreathAmplitude * breath01;
 
-            // ---- walk cycle ----
+            // ---- gait: no rigid bob or sway; the blob deforms the mesh instead ----
             float moving = Mathf.Clamp01(_speed / 1.5f);
             _walkPhase = Wrap(_walkPhase + Mathf.PI * 2f * StepsPerMetre * _speed * dt);
-            float bob = Mathf.Min(MaxBob, BobPerSpeed * _speed) * Mathf.Abs(Mathf.Sin(_walkPhase)) * (1f - lungeEnv);
-            float roll = SwayDegrees * moving * Mathf.Sin(_walkPhase); // one sway per two steps
+            if (_blob != null && PlayerDistance(pos) < BlobCullDistance)
+                _blob.Tick(dt, _velocity, moving * (1f - lungeEnv), hunting, _walkPhase);
 
             // ---- lean ----
             float leanTarget = mood == Mood.Hunt || mood == Mood.Lunge ? MaxLeanHunt * Mathf.Clamp01(_speed / 3f)
@@ -298,7 +321,7 @@ namespace Game.Enemy
             }
 
             Vector3 scaleK = new Vector3(1f, scaleY * lungeScaleY, 1f);
-            ComposePose(bob, _lean + lungeLean, roll, thrust, scaleK, twitch);
+            ComposePose(0f, _lean + lungeLean, 0f, thrust, scaleK, twitch);
 
             // ---- emission ----
             Color glow = hunting ? HuntGlow * (0.75f + 0.25f * breath01) : DimGlow * (0.35f + 0.65f * breath01);

@@ -32,13 +32,58 @@ serialized values in the scene file win.
 | `Space` | jump |
 | `Ctrl` or `C` | crouch (sprint + crouch = slide) |
 | `Esc` | release / recapture the mouse cursor |
-| `R` | rebuild the level with the same seed |
-| `N` / `P` | next / previous seed |
-| `L` | flat-light everything (see geometry through the murk) |
-| `F1` | toggle the HUD |
-| `Tab` | overhead map view — `WASD` pans, scroll zooms, `Home` refits |
+| `Enter` / `Q` | new run / quit, on the RUN OVER screen (`Q` does nothing in the editor) |
+| `R` | rebuild the level with the same seed (dev) |
+| `N` / `P` | next / previous seed (dev) |
+| `L` | flat-light everything (see geometry through the murk) (dev) |
+| `F1` | toggle the HUD (dev) |
+| `F2` | toggle pace: normal / slow (player **and** stalkers at 85%, `Game.Player.MovementPace`) (dev) |
+| `Tab` | overhead map view — `WASD` pans, scroll zooms, `Home` refits (dev) |
 
-**Goal:** find the 3 glowing keys (walk into them), then go to the exit — a red panel with a padlock across
+**Dev keys** (marked dev) and the debug HUDs (the seed/room overlay, the A* status box) exist only when
+`Game.Player.DevTools.Enabled` is true: in the editor, in development builds, and in builds compiled with the
+`GAME_DEV_TOOLS` define, which the demo build adds. The release build (`CS462 > Build Windows64 Release`) leaves
+it out, so players cannot skip floors. The red ATTACK WINDUP warning stays in every build.
+
+**Stalkers and darkness.** Each floor has three stalkers (`AStarDirector.enemyCount`). Each starts in its own
+room: the first takes the deepest room, and each later one takes the room farthest (in corridors) from the
+ones already taken, avoiding rooms next to the spawn (`StalkerSpawnPlanner`). Darkness is tuned on the
+profile (`Assets/LevelGen/Resources/DefaultLevelGenProfile.asset`): `reflectionIntensity` (the biggest lever:
+the default sky reflection otherwise lights every indoor surface), `fogDensity`, `lightIntensityScale` and
+`lightRangeScale` (multipliers on every generated light) and `darkRoomChance`.
+
+**Jumpscare and footsteps.** Every stalker hit that lands (`StalkerTarget.onHit`) flashes a full-screen image
+with a synthesized scream (`Game.Jumpscare.JumpscareOverlay`, 1.1 s). To swap the art, overwrite
+`Assets/Art/Resources/Jumpscare/jumpscare.png`. Footsteps play the recorded clips in
+`Assets/Audio/Resources/Footsteps/Hard/` (CC0, sources in `SOURCES.txt`); drop clips into a `Soft/` folder next
+to it for carpet floors. With both folders empty the game falls back to synthesized steps.
+
+**Lives and runs.** A run starts on floor 1 with 3 lives (`Game.Run.RunDirector`). Each stalker kill shows the
+jumpscare, puts you back at the spawn with your keys, and costs a life; `LIVES n/3` sits under the objective HUD.
+The third kill ends the run: the game freezes behind a RUN OVER screen with the floor reached and the best floor
+(saved in PlayerPrefs). `Enter` starts a new run on floor 1 with a seed 1009 past the last run's first seed, so
+no floor repeats.
+
+**Keys, intro and stalker look.** Keys are small gold keys that spin slowly, float up and down, shimmer with a
+glint every couple of seconds and throw off sparkles (`KeyPickup`). Each one hums: a synthesized shimmer loop that
+is silent past 13 m, swells as you close in and pans toward the key, so you can find keys by ear
+(`Game.Audio.KeyShimmerAudio`; fades out on pickup). A moment after every floor is built, a pixel-font chat box
+(`Game.Run.ChatPrompt`) types out that floor's own message from `Game.Run.FloorMessages`; floor 1's is the
+"perfectly safe" line. The stalkers no longer bob and sway rigidly: `Game.Enemy.BlobBody` refines the mesh
+(`MeshSubdivide`: welded, subdivided, smoothed into a rounded, melted shape) and deforms it every frame, so the
+body undulates, writhes, sloshes behind its motion and heaves as it crawls. It never gets bigger: seen from above,
+every vertex stays inside the rigid model's outline (+4 %), so you can still run around a stalker, and the
+stretch stays under a 3 m ceiling. That needs Read/Write on the model import (`WatcherV2.obj`,
+`basicmonster.obj`); an unreadable mesh stays rigid and logs a warning. `CS462 > Render Blob Preview` writes a
+rigid-versus-blob contact sheet to `Logs/blob-preview.png` (needs graphics, so no `-nographics`).
+
+**Difficulty by floor.** The profile's `difficulty` list sets, per floor, the stalker count, a multiplier on
+stalker speed and an extra dark-room chance on top of `darkRoomChance`. Each row applies from its `fromFloor` on;
+the last row holds after that. The default curve keeps floor 1 exactly as tuned (3 stalkers, speed x1.0), adds
+darker rooms on floor 2, a fourth stalker from floor 3, and tops out at speed x1.06 so a chasing stalker
+(7.4 m/s x 1.06) stays under a sprint (8 m/s). An empty list makes every floor play like floor 1.
+
+**Goal:** find the 3 glowing keys (walk into them; listen for their hum), then go to the exit — a red panel with a padlock across
 the exit corridor. With all keys it turns green and opens; step into the exit room to escape. The next floor
 (seed + 1) builds 1.5 s later.
 
@@ -57,6 +102,9 @@ and its **door count**.
 | `CS462/Apply URP Settings` | Sets the URP asset's additional-light shadows / per-pixel mode / light count. |
 | `CS462/Export Current Level To Prefab` | Freezes the built level into `Assets/LevelGen/Exported/Level_seed<N>/` (prefab + saved meshes + a .txt listing every room and corridor with its dimensions). Open the prefab to inspect or measure a layout without pressing Play. |
 | `CS462/Headless Verify (20 seeds)` | Builds 20 seeds and checks layout, content, NavMesh reachability and template usage. |
+| `CS462/Build Windows64 Release` | The release player: no dev keys or debug HUDs, zipped to `Build/CS462Game-Win64-release.zip`. |
+| `CS462/Render Jumpscare PNG` | Renders the stalker model's face to `Assets/Art/Resources/Jumpscare/jumpscare.png` (needs graphics; headless: `-executeMethod Game.Editor.JumpscareArt.Render` without `-nographics`). |
+| `CS462/Render Blob Preview` | Renders the rigid stalker next to the blob (idle and hunting, six moments each) to `Logs/blob-preview.png` (needs graphics; headless: `-executeMethod Game.Editor.BlobPreview.Render` without `-nographics`). |
 
 The `LevelBuilder` inspector also has **Build (seed)**, **Build random**, **Verify 20 seeds**, and — when the
 profile slot is empty — **Create/assign default profile**.
@@ -111,7 +159,8 @@ BUILD_OUT="$PROJ\Build\Win64\CS462Game.exe" "$UNITY" -batchmode -nographics -qui
 Only one Unity instance may have the project open at a time, so close the editor before running these.
 Each command exits non-zero on failure; the detail is in the log file.
 
-Numbers from the last full run: 48 edit-mode tests, 7 play-mode tests, 200 seeds stress-verified
+Last test run (2026-11-23): 70 edit-mode tests and 28 play-mode tests pass, except the placeholder-enemy test,
+which skips by design while the A* stalkers are installed. From an earlier full run: 200 seeds stress-verified
 (average build 23 ms including the NavMesh bake, max 140 ms), materials flat at 63 across 100 rebuilds,
 Windows build 177 MB.
 
@@ -131,20 +180,27 @@ An intermediate build to hand to another team: the generated level with our team
 
 or in the editor: **CS462 > Create Main Scene**, then **CS462 > Build Windows64 Player**. The build step:
 
-- applies the demo player settings (`Game.Editor.DemoSettings.Apply`: product name "CS462 Game", borderless
+- applies the demo player settings (`Game.Editor.DemoSettings.Apply`: product name "CS462 Game", company
+  "CS462 Team" (both placeholders until the game has a name), the icon `Assets/Art/Icon/icon.png`, borderless
   full-screen window (1600x900 when windowed), runs in background, Mono backend, splash hidden where the licence allows);
 - puts `Main.unity` **first** in Build Settings (the exe opens the scene at index 0), `SampleScene` second;
 - builds `Build/Win64/CS462Game.exe`, writes `Build/Win64/README-DEMO.txt`, and zips the folder to
   **`Build/CS462Game-Win64-demo.zip`**. `Logs/build.log` has a `[BuildPlayer] zip=... via=... size=...` line.
 
 **Run it:** unzip anywhere, run `Win64/CS462Game.exe`. Controls are the table above (`R` same seed, `N` / `P`
-next / previous seed, `Tab` map, `F1` HUD). The monster spawns in the room farthest from you and hunts you
-over the NavMesh; if it catches you, you respawn at the green cube (the spawn marker).
+next / previous seed, `Tab` map, `F1` HUD, `F2` pace). Three stalkers start spread across the floor and hunt
+you over the NavMesh; if one catches you, you respawn at the green cube (the spawn marker) and lose one of 3 lives.
+
+**Release build:** `CS462 > Build Windows64 Release` (or `-executeMethod Game.Editor.BuildPlayer.Windows64Release`)
+builds the same game without `GAME_DEV_TOOLS` to `Build/Win64-Release/`, with a README that lists no dev keys.
 
 **Known limits:** no textures on generated geometry; the teammate's prefab room is sealed (no doorway yet);
 the monster model and AI are placeholders (`Assets/Scripts/Enemy/StalkerBrain.cs`).
 
 ## Docs
+
+- `LICENSES.md` — every third-party asset folder with its source, licence and receipt status. Nothing ships in a
+  paid build until its row is cleared.
 
 - `docs/ARCHITECTURE.md` — the assemblies, the algorithm, the contracts, the status log.
 - `docs/HOW-GENERATION-WORKS.md` — **start here if you have not read the code.** Plain-language walkthrough

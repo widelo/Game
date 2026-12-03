@@ -83,7 +83,10 @@ MonoBehaviour:
   killDirectionalLight: 1
   ambientLight: {r: 0.015, g: 0.015, b: 0.02, a: 1}
   fogEnabled: 1
-  fogDensity: 0.028
+  fogDensity: 0.045
   fogColor: {r: 0.02, g: 0.02, b: 0.025, a: 1}
+  lightIntensityScale: 0.9
+  lightRangeScale: 1
+  reflectionIntensity: 0.35
   bakeNavMesh: 1
   agentTypeId: 0

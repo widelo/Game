@@ -46,6 +46,7 @@ namespace Game.Audio
         public EnemyVoices Voices { get; private set; }
         public ObjectiveSounds Objectives { get; private set; }
         public PlayerFootsteps Footsteps { get; private set; }
+        public KeyShimmerAudio KeyShimmer { get; private set; }
 
         /// <summary>Live enemy roots (StalkerBoss and placeholder EnemyAgent), rescanned every second.</summary>
         public IReadOnlyList<Component> Enemies => _enemies;
@@ -63,8 +64,20 @@ namespace Game.Audio
         readonly AudioSource[] _pool = new AudioSource[PoolSize];
         AudioSource _ui;
         int _next;
-        float _rescanAt;
+        float _rescanAt, _nextShriekAt;
         bool _subscribed, _loggedMute;
+
+        /// <summary>
+        /// One chase shriek at a time across every stalker. Returns true (and claims the slot for
+        /// <paramref name="cooldown"/> seconds) when no shriek played recently. Several stalkers often hear the
+        /// same sprint and start chasing together; without this their 2D shrieks stack into one loud blast.
+        /// </summary>
+        public bool TryClaimShriek(float cooldown)
+        {
+            if (Time.time < _nextShriekAt) return false;
+            _nextShriekAt = Time.time + cooldown;
+            return true;
+        }
 
         // ------------------------------------------------------------------ install
 
@@ -115,6 +128,7 @@ namespace Game.Audio
             Heart = gameObject.AddComponent<HeartbeatProximity>();
             Voices = gameObject.AddComponent<EnemyVoices>();
             Objectives = gameObject.AddComponent<ObjectiveSounds>();
+            KeyShimmer = gameObject.AddComponent<KeyShimmerAudio>();
         }
 
         void Start()
@@ -202,6 +216,7 @@ namespace Game.Audio
         void Rescan()
         {
             _enemies.RemoveAll(c => c == null);
+            _known.RemoveWhere(c => c == null); // every floor destroys its stalkers; don't keep their husks
             foreach (var boss in FindObjectsByType<StalkerBoss>(FindObjectsInactive.Exclude)) Track(boss);
             foreach (var agent in FindObjectsByType<EnemyAgent>(FindObjectsInactive.Exclude)) Track(agent);
         }

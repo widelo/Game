@@ -143,11 +143,21 @@ namespace Game.Objectives
         /// </summary>
         public void Reset()
         {
+            ResetFloorCounter();
+            if (builder != null && builder.CurrentLayout != null && builder.LevelRoot != null) Spawn(builder.CurrentLayout);
+            else { KeysCollected = 0; Escaped = false; }
+        }
+
+        /// <summary>
+        /// Floor back to 1 and any pending next-floor build cancelled, without touching the objectives in the
+        /// scene. For a new run (Game.Run.RunDirector), which builds a fresh level right after; that build's
+        /// OnLevelBuilt respawns the keys and gate.
+        /// </summary>
+        public void ResetFloorCounter()
+        {
             Floor = 1;
             LastEscapeTime = float.NegativeInfinity;
             if (_advance != null) { StopCoroutine(_advance); _advance = null; }
-            if (builder != null && builder.CurrentLayout != null && builder.LevelRoot != null) Spawn(builder.CurrentLayout);
-            else { KeysCollected = 0; Escaped = false; }
         }
 
         /// <summary>
@@ -212,9 +222,7 @@ namespace Game.Objectives
             {
                 var spin = new GameObject("Visual");
                 spin.transform.SetParent(go.transform, false);
-                // A tilted cube reads as a "gem" from any angle.
-                GenPrimitives.Part(spin.transform, "KeyGem", GenPrimitives.Box, _keyMat, Vector3.zero,
-                                   Vector3.one * KeySize, Quaternion.Euler(45f, 0f, 45f));
+                BuildKeyShape(spin.transform, _keyMat);
                 visual = spin.transform;
             }
 
@@ -230,6 +238,30 @@ namespace Game.Objectives
             var key = go.AddComponent<KeyPickup>();
             key.Initialise(this, player, roomId, keyPickupRadius, visual);
             _keys.Add(key);
+        }
+
+        /// <summary>
+        /// An old-fashioned key about KeySize tall, built from boxes under <paramref name="parent"/>: a ring bow on
+        /// top, a collar, a shaft and two teeth. It stands upright so KeyPickup's spin about world Y shows it
+        /// side-on, then edge-on, and the shape reads at a glance.
+        /// </summary>
+        public static void BuildKeyShape(Transform parent, Material mat)
+        {
+            const int ringSegments = 10;
+            const float ringRadius = 0.066f, ringCentreY = 0.098f, thickness = 0.03f;
+            float segment = 2f * Mathf.PI * ringRadius / ringSegments * 1.15f; // a little overlap closes the ring
+            for (int i = 0; i < ringSegments; i++)
+            {
+                float a = i * 360f / ringSegments;
+                Quaternion rot = Quaternion.Euler(0f, 0f, a);
+                Vector3 pos = new Vector3(0f, ringCentreY, 0f) + rot * new Vector3(0f, ringRadius, 0f);
+                GenPrimitives.Part(parent, "Bow" + i, GenPrimitives.Box, mat, pos,
+                                   new Vector3(segment, thickness, thickness), rot);
+            }
+            GenPrimitives.BoxPart(parent, "Collar", mat, new Vector3(0f, 0.022f, 0f), new Vector3(0.055f, 0.022f, 0.036f));
+            GenPrimitives.BoxPart(parent, "Shaft", mat, new Vector3(0f, -0.068f, 0f), new Vector3(0.028f, 0.18f, thickness));
+            GenPrimitives.BoxPart(parent, "ToothLow", mat, new Vector3(0.036f, -0.142f, 0f), new Vector3(0.05f, 0.03f, thickness));
+            GenPrimitives.BoxPart(parent, "ToothHigh", mat, new Vector3(0.03f, -0.096f, 0f), new Vector3(0.036f, 0.022f, thickness));
         }
 
         void SpawnGate(LevelLayout layout)
