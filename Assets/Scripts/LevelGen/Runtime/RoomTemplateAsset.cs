@@ -93,6 +93,15 @@ namespace LevelGen.Unity
         [Tooltip("Material for the generated floor under this template. Empty = the profile's floor material.")]
         public Material floorMaterialOverride;
 
+        [Tooltip("When the prefab has NO Collider anywhere (a quick model drop), give every MeshRenderer child a " +
+                 "MeshCollider at build time so walls block the player and the NavMesh bakes on the floor. " +
+                 "The meshes must be Read/Write enabled for this to work in a player build.")]
+        public bool addCollidersIfMissing = true;
+
+        [Tooltip("Written by SceneBootstrap's prefab auto-registration. Auto-registered templates are re-measured " +
+                 "on every bootstrap run; hand-made templates (this off) are never touched.")]
+        [HideInInspector] public bool autoRegistered = false;
+
         /// <summary>The name the generator and Room.TemplateName use: <see cref="templateName"/> or the asset name.</summary>
         public string SpecName => string.IsNullOrEmpty(templateName) ? name : templateName;
 
