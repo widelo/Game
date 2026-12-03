@@ -105,7 +105,14 @@ namespace CS462.StalkerAI
             Motor.Tick(dt, SpeedForState(), Time.time < pauseUntil || windingUp);
         }
 
-        float SpeedForState()
+        /// <summary>Per-floor difficulty multiplier on every state's speed (AStarDirector.SpeedScale); 1 = as tuned.</summary>
+        public float SpeedScale { get; set; } = 1f;
+
+        /// <summary>Per-state speed scaled by the floor's difficulty and the shared player/stalker pace
+        /// (Game.Player.MovementPace).</summary>
+        float SpeedForState() => BaseSpeedForState() * SpeedScale * Game.Player.MovementPace.Scale;
+
+        float BaseSpeedForState()
         {
             switch (State)
             {
@@ -243,7 +250,7 @@ namespace CS462.StalkerAI
                 {
                     // Windup is a dash at the player's live position, not a stand-still.
                     if (settings.attackLungeSpeed > 0f && player != null)
-                    { Motor.SetGoal(player.position); Motor.Tick(dt, settings.attackLungeSpeed, false); }
+                    { Motor.SetGoal(player.position); Motor.Tick(dt, settings.attackLungeSpeed * Game.Player.MovementPace.Scale, false); }
                     else Motor.Tick(dt, 0f, true);
                     return true;
                 }

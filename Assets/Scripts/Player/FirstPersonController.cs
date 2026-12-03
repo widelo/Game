@@ -126,7 +126,7 @@ namespace Game.Player
             _sprinting = Input.GetKey(KeyCode.LeftShift) && !_crouching && !_sliding;
 
             if (!_sliding && crouchDown && _grounded && _slideCdLeft <= 0f
-                && Input.GetKey(KeyCode.LeftShift) && _horizVel.magnitude >= slideEntrySpeed)
+                && Input.GetKey(KeyCode.LeftShift) && _horizVel.magnitude >= slideEntrySpeed * MovementPace.Scale)
                 StartSlide(wish);
 
             if (_sliding) UpdateSlide(wish, crouchHeld, dt);
@@ -148,7 +148,7 @@ namespace Game.Player
         void UpdateWalk(Vector3 wish, bool crouchHeld, float dt)
         {
             _crouching = crouchHeld || (_crouching && !CanStand());
-            float target = _crouching ? crouchSpeed : (_sprinting ? sprintSpeed : walkSpeed);
+            float target = (_crouching ? crouchSpeed : (_sprinting ? sprintSpeed : walkSpeed)) * MovementPace.Scale;
             float accel = _grounded ? groundAccel : airAccel;
             _horizVel = Vector3.MoveTowards(_horizVel, wish * target, accel * dt);
         }
@@ -165,12 +165,13 @@ namespace Game.Player
 
         void UpdateSlide(Vector3 wish, bool crouchHeld, float dt)
         {
-            float speed = Mathf.Max(0f, _horizVel.magnitude - slideFriction * dt);
+            // Friction scales with pace too, so a slow-pace slide lasts as long and covers 85% of the distance.
+            float speed = Mathf.Max(0f, _horizVel.magnitude - slideFriction * MovementPace.Scale * dt);
             Vector3 dir = _horizVel.sqrMagnitude > 1e-4f ? _horizVel.normalized : transform.forward;
             dir = (dir + wish * slideSteer).normalized;   // tiny steering, never a speed gain
             _horizVel = dir * speed;
 
-            if (speed < crouchSpeed || !crouchHeld || !_grounded) EndSlide();
+            if (speed < crouchSpeed * MovementPace.Scale || !crouchHeld || !_grounded) EndSlide();
         }
 
         void EndSlide()

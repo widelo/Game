@@ -146,6 +146,14 @@ namespace LevelGen.Unity
         [Range(0f, 1f)] public float flickerChance = 0.25f;
         public float corridorLightSpacing = 7f;
 
+        [Header("Difficulty by floor")]
+        [Tooltip("Per-floor stalker count, stalker speed and extra dark-room chance. Each row applies from its " +
+                 "fromFloor on; the last row holds after it. Empty = every floor plays like floor 1.")]
+        public FloorDifficulty[] difficulty = FloorDifficulty.DefaultCurve();
+
+        /// <summary>The difficulty row for a 1-based floor; false when the curve is empty.</summary>
+        public bool TryDifficultyFor(int floor, out FloorDifficulty row) => FloorDifficulty.TryFor(difficulty, floor, out row);
+
         // ------------------------------------------------------------------ templates
         [Header("Room templates")]
         [Tooltip("Templates the generator may place. Empty = every room is procedural. Cells that no template " +
@@ -178,8 +186,23 @@ namespace LevelGen.Unity
         public bool killDirectionalLight = true;
         [ColorUsage(false, true)] public Color ambientLight = new Color(0.015f, 0.015f, 0.02f, 1f);
         public bool fogEnabled = true;
+        // Code defaults below are the neutral (pre-darkness) values so profiles that never serialized these fields,
+        // e.g. the A* sandbox's AStarLevelGenProfile, keep their look. Main's darkness lives in
+        // Resources/DefaultLevelGenProfile.asset (fog 0.06, lights x0.75, range x0.9, reflection 0.2).
+        [Tooltip("Exponential-squared density. 0.028 hides ~25% at 19 m (barely noticeable); 0.06 hides ~70% at " +
+                 "19 m and nearly everything past 30 m.")]
         public float fogDensity = 0.028f;
         public Color fogColor = new Color(0.02f, 0.02f, 0.025f, 1f);
+
+        [Tooltip("Multiplier on every generated light's intensity (room lamps, desk lamps, sconces, corridor strips) " +
+                 "and on their glowing housings. 1 = the generator's raw values. Key glow lights are not affected.")]
+        [Range(0.05f, 2f)] public float lightIntensityScale = 1f;
+        [Tooltip("Multiplier on every generated light's range. Lower = darker gaps between the pools of light.")]
+        [Range(0.2f, 2f)] public float lightRangeScale = 1f;
+        [Tooltip("Default (skybox) reflection strength. At 1 every surface picks up a blue-grey sky sheen that no lamp " +
+                 "casts, which keeps an unlit room readable. Lower = rooms are only as bright as their lamps. This is " +
+                 "the biggest darkness lever: 1 -> 0.2 roughly halves the average screen brightness.")]
+        [Range(0f, 1f)] public float reflectionIntensity = 1f;
 
         // ------------------------------------------------------------------ nav
         [Header("NavMesh")]
@@ -192,8 +215,18 @@ namespace LevelGen.Unity
         /// <summary>
         /// The pure-C# settings LevelGen.Core consumes, including the template list projected to
         /// <see cref="RoomTemplateSpec"/>. Null and duplicate-named template entries are dropped with a warning
-        /// rather than handed to the generator.
+        /// rather than handed to the generator. <paramref name="floor"/> (1-based) adds that floor's
+        /// extraDarkRoomChance from the difficulty curve.
         /// </summary>
+        public LevelGenSettings ToSettings(int floor)
+        {
+            LevelGenSettings s = ToSettings();
+            if (TryDifficultyFor(floor, out FloorDifficulty row))
+                s.DarkRoomChance = Mathf.Clamp01(darkRoomChance + row.extraDarkRoomChance);
+            return s;
+        }
+
+        /// <summary>The settings with no per-floor difficulty applied (what floor 1 gets from the default curve).</summary>
         public LevelGenSettings ToSettings()
         {
             var s = new LevelGenSettings

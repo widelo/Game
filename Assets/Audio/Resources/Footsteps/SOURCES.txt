@@ -1,0 +1,40 @@
+Player footstep clips. Loaded by Assets/Scripts/Audio/PlayerFootsteps.cs with Resources.LoadAll<AudioClip>
+("Footsteps/Hard" and "Footsteps/Soft"). If a folder is empty the game falls back to the synthesized step in
+ProceduralClips.
+
+Source pack
+  Title:     "50 RPG sound effects"
+  Author:    Kenney (Kenney Vleugels, www.kenney.nl)
+  Page:      https://opengameart.org/content/50-rpg-sound-effects
+  Download:  https://opengameart.org/sites/default/files/RPGsounds_Kenney.zip
+             (sha256 3ae398ad63e293f9c450bda22d5d81c3af69c74df66fc1400f33c012c0bbc231)
+  License:   CC0 1.0 Universal (public domain dedication)
+             https://creativecommons.org/publicdomain/zero/1.0/
+             The OpenGameArt page lists the license as CC0 and says: Credit "Kenney.nl" or "www.kenney.nl",
+             this is not mandatory. The license.txt inside the zip reads: "License (CC0) ... You may use these
+             graphics in personal and commercial projects. Credit (Kenney or www.kenney.nl) would be nice but is
+             not mandatory."
+  Retrieved: 2026-11-23
+
+Files
+  Hard/step_00.wav  <-  OGG/footstep00.ogg
+  Hard/step_01.wav  <-  OGG/footstep01.ogg
+  Hard/step_02.wav  <-  OGG/footstep02.ogg
+  Hard/step_03.wav  <-  OGG/footstep04.ogg
+  Hard/step_04.wav  <-  OGG/footstep06.ogg
+  Hard/step_05.wav  <-  OGG/footstep07.ogg
+  Hard/step_06.wav  <-  OGG/footstep08.ogg
+  Hard/step_07.wav  <-  OGG/footstep09.ogg
+  Not used: footstep03.ogg (scuffy, brighter than the rest) and footstep05.ogg (a very short tap).
+
+Processing (same for every file)
+  - stereo mixed down to mono, resampled 48 kHz -> 44.1 kHz
+  - 45 Hz high-pass to remove rumble and DC offset
+  - trimmed to start 4 ms before the first transient, with a 2 ms fade-in
+  - tail cut once the level stays 48 dB below the clip's peak (plus 10 ms), then a 30 ms cosine fade-out
+  - loudness matched: every file has the same loudest-50-ms RMS; the hottest one peaks at 0.80 (-1.9 dBFS)
+  - written as 16-bit PCM WAV; clips are 0.15-0.25 s long
+
+Soft/
+  No soft (carpet) recordings yet. On soft floors PlayerFootsteps plays the Hard set quieter and slightly lower.
+  Add step_00.wav ... to a Soft folder here to give carpet its own set.

@@ -1,0 +1,21 @@
+{
+    "name": "Game.Run",
+    "rootNamespace": "Game.Run",
+    "references": [
+        "LevelGen.Core",
+        "LevelGen.Unity",
+        "Game.Player",
+        "Game.Objectives",
+        "Game.Audio",
+        "StalkerAI.Runtime"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

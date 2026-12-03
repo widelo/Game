@@ -40,7 +40,9 @@ namespace CS462.StalkerAI
             agent.updateRotation = false;
             agent.stoppingDistance = 1.4f;
             agent.autoBraking = true;
-            agent.obstacleAvoidanceType = ObstacleAvoidanceType.LowQualityObstacleAvoidance; // one enemy
+            // Several stalkers share corridors now; medium quality keeps them from shoving past each other.
+            // The director also gives each one its own avoidancePriority so two never deadlock head-on.
+            agent.obstacleAvoidanceType = ObstacleAvoidanceType.MedQualityObstacleAvoidance;
         }
 
         public void Initialise(StalkerSettings behavior)

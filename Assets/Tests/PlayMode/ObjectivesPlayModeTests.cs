@@ -3,7 +3,7 @@
 // Loads Main.unity, waits for the first build, then drives the loop by TELEPORTING the player (keys cannot be
 // pressed from a test): onto each key in turn, then into the exit gate's escape volume, and checks the
 // tracker's counters, the escape, and that the next floor (seed + 1) is built with the player at its spawn.
-// The enemy is switched off first so a catch cannot teleport the player away mid-test.
+// The enemies are switched off first so a catch cannot teleport the player away mid-test.
 //
 // Namespace deliberately does not start with "Game." (see LevelPlayModeTests for why).
 using System.Collections;
@@ -49,8 +49,13 @@ namespace LevelGen.Tests.PlayMode
             fpc.SetLocked(false);
             Transform player = fpc.transform;
 
-            var enemies = GameObject.Find("Enemies");
-            if (enemies != null) enemies.SetActive(false);
+            // Both the placeholder spawner and the A* director: with three stalkers, one usually starts in a key
+            // room this test teleports into, and a catch would send the player back to spawn mid-test.
+            foreach (string name in new[] { "Enemies", "AStarEnemies" })
+            {
+                var enemies = GameObject.Find(name);
+                if (enemies != null) enemies.SetActive(false);
+            }
 
             // ---- three keys ----
             Assert.AreEqual(3, tracker.KeysRequired, "KeysRequired");
@@ -80,6 +85,8 @@ namespace LevelGen.Tests.PlayMode
             // ---- next floor ----
             yield return new WaitForSeconds(2.5f);
             Assert.AreEqual(oldSeed + 1, builder.CurrentLayout.Seed, "next floor was not built with seed + 1");
+            Assert.AreEqual(tracker.Floor, builder.DifficultyFloor,
+                            "the run director did not hand the new floor to the builder's difficulty curve");
             Vector3 spawn = builder.PlayerSpawnPoint;
             float d = Vector2.Distance(new Vector2(player.position.x, player.position.z), new Vector2(spawn.x, spawn.z));
             Assert.Less(d, 2f, $"player is {d:F2} m from the new spawn {spawn} (at {player.position})");

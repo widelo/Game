@@ -181,6 +181,17 @@ namespace LevelGen.Unity
         /// </summary>
         public Vector3 ExitDoorwayPoint { get; private set; }
 
+        /// <summary>
+        /// 1-based floor of the run, for the profile's difficulty curve (extra dark rooms on later floors). Set by
+        /// Game.Run.RunDirector before each floor is built; stays 1 when nothing runs a run (edit mode, verifiers).
+        /// </summary>
+        public int DifficultyFloor
+        {
+            get => difficultyFloor;
+            set => difficultyFloor = Mathf.Max(1, value);
+        }
+        int difficultyFloor = 1;
+
         /// <summary>Destroy the previous level, generate from <paramref name="newSeed"/>, build, bake, notify.</summary>
         public void Build(int newSeed)
         {
@@ -189,7 +200,7 @@ namespace LevelGen.Unity
 
             LevelGenProfile p = Profile;
             int materialsBefore = mats.CreatedCount;
-            LevelLayout layout = LevelGenerator.Generate(newSeed, p.ToSettings());
+            LevelLayout layout = LevelGenerator.Generate(newSeed, p.ToSettings(DifficultyFloor));
             CurrentLayout = layout;
             ComputeObjectivePoints(layout);
 
@@ -207,7 +218,7 @@ namespace LevelGen.Unity
 
             // Atmosphere first: the fixtures below are only readable against a dark, foggy scene. URP honours
             // these RenderSettings (ambient + fog) just as the built-in pipeline does.
-            LightRig.ApplyRenderSettings(p.ambientLight, p.fogEnabled, p.fogColor, p.fogDensity);
+            LightRig.ApplyRenderSettings(p.ambientLight, p.fogEnabled, p.fogColor, p.fogDensity, p.reflectionIntensity);
             if (p.killDirectionalLight) LightRig.KillDirectionalLights();
 
             int propCount = 0, lightCount = 0, prefabRooms = 0;
@@ -519,8 +530,10 @@ namespace LevelGen.Unity
 
                 LightPrefabEntry entry = p.FindLightPrefab(src.Type);
                 GameObject go = entry != null
-                    ? LightRig.BuildFixtureFromPrefab(parent, src, lightIndex, entry, ceiling, yaw)
-                    : LightRig.BuildFixture(parent, src, lightIndex, ceiling, mats, yaw);
+                    ? LightRig.BuildFixtureFromPrefab(parent, src, lightIndex, entry, ceiling, yaw,
+                                                      p.lightIntensityScale, p.lightRangeScale)
+                    : LightRig.BuildFixture(parent, src, lightIndex, ceiling, mats, yaw,
+                                            p.lightIntensityScale, p.lightRangeScale);
 
                 if (go == null) continue;
                 if (entry != null && entry.fitToFixture) fittedPrefabs++;

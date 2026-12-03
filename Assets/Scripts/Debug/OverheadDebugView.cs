@@ -67,6 +67,7 @@ namespace Game.Debug
 
         void Update()
         {
+            if (!Game.Player.DevTools.Enabled) return; // release build: no overhead map
             if (Input.GetKeyDown(toggleKey)) { if (IsActive) Exit(); else Enter(); }
             if (!IsActive) return;
 

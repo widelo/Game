@@ -2,7 +2,9 @@
 // sound component shares, and the child components that make the actual sounds.
 //
 // Installed automatically after any scene load that contains a LevelBuilder (Main), or explicitly with
-// AudioDirector.Install(). Nothing is authored in a scene and no asset files are involved.
+// AudioDirector.Install(). Nothing is authored in a scene. Recorded clips are optional and come from Resources
+// folders under Assets/Audio/Resources (Footsteps/Hard|Soft, Ambience, Creaks, MonsterSteps, Music); every
+// component falls back to ProceduralClips when its folder is empty (MusicBed simply stays silent).
 //
 // There is no AudioMixer: each bus is a float multiplied into the volumes the components set, and master
 // drives AudioListener.volume (M toggles mute).
@@ -18,7 +20,7 @@ using UnityEngine.SceneManagement;
 
 namespace Game.Audio
 {
-    public enum AudioBus { Ambient, Sfx, Enemy }
+    public enum AudioBus { Ambient, Sfx, Enemy, Music }
 
     [AddComponentMenu("Game/Audio Director")]
     [DisallowMultipleComponent]
@@ -34,6 +36,7 @@ namespace Game.Audio
         [Range(0f, 1f)] public float ambient = 1f;
         [Range(0f, 1f)] public float sfx = 1f;
         [Range(0f, 1f)] public float enemy = 1f;
+        [Range(0f, 1f)] public float music = 1f;
 
         [Header("Debug")]
         public KeyCode muteKey = KeyCode.M;
@@ -46,6 +49,8 @@ namespace Game.Audio
         public EnemyVoices Voices { get; private set; }
         public ObjectiveSounds Objectives { get; private set; }
         public PlayerFootsteps Footsteps { get; private set; }
+        public KeyShimmerAudio KeyShimmer { get; private set; }
+        public MusicBed Music { get; private set; }
 
         /// <summary>Live enemy roots (StalkerBoss and placeholder EnemyAgent), rescanned every second.</summary>
         public IReadOnlyList<Component> Enemies => _enemies;
@@ -63,8 +68,20 @@ namespace Game.Audio
         readonly AudioSource[] _pool = new AudioSource[PoolSize];
         AudioSource _ui;
         int _next;
-        float _rescanAt;
+        float _rescanAt, _nextShriekAt;
         bool _subscribed, _loggedMute;
+
+        /// <summary>
+        /// One chase shriek at a time across every stalker. Returns true (and claims the slot for
+        /// <paramref name="cooldown"/> seconds) when no shriek played recently. Several stalkers often hear the
+        /// same sprint and start chasing together; without this their 2D shrieks stack into one loud blast.
+        /// </summary>
+        public bool TryClaimShriek(float cooldown)
+        {
+            if (Time.time < _nextShriekAt) return false;
+            _nextShriekAt = Time.time + cooldown;
+            return true;
+        }
 
         // ------------------------------------------------------------------ install
 
@@ -115,6 +132,8 @@ namespace Game.Audio
             Heart = gameObject.AddComponent<HeartbeatProximity>();
             Voices = gameObject.AddComponent<EnemyVoices>();
             Objectives = gameObject.AddComponent<ObjectiveSounds>();
+            KeyShimmer = gameObject.AddComponent<KeyShimmerAudio>();
+            Music = gameObject.AddComponent<MusicBed>();
         }
 
         void Start()
@@ -202,6 +221,7 @@ namespace Game.Audio
         void Rescan()
         {
             _enemies.RemoveAll(c => c == null);
+            _known.RemoveWhere(c => c == null); // every floor destroys its stalkers; don't keep their husks
             foreach (var boss in FindObjectsByType<StalkerBoss>(FindObjectsInactive.Exclude)) Track(boss);
             foreach (var agent in FindObjectsByType<EnemyAgent>(FindObjectsInactive.Exclude)) Track(agent);
         }
@@ -221,6 +241,7 @@ namespace Game.Audio
             {
                 case AudioBus.Ambient: return ambient;
                 case AudioBus.Enemy: return enemy;
+                case AudioBus.Music: return music;
                 default: return sfx;
             }
         }
@@ -239,6 +260,18 @@ namespace Game.Audio
                 if (m < distance) { distance = m; best = c.transform; }
             }
             return best;
+        }
+
+        /// <summary>True while any tracked enemy is chasing (StalkerBoss in Chase, placeholder agent in Chase/Attack).</summary>
+        public bool AnyEnemyChasing()
+        {
+            foreach (var c in _enemies)
+            {
+                if (c == null || !((Behaviour)c).isActiveAndEnabled) continue;
+                if (c is StalkerBoss boss && EnemyVoice.Map(boss.State) == EnemyVoice.Mood.Chase) return true;
+                if (c is EnemyAgent agent && EnemyVoice.Map(agent.StateName) == EnemyVoice.Mood.Chase) return true;
+            }
+            return false;
         }
 
         /// <summary>Non-positional one-shot (UI-ish stingers).</summary>

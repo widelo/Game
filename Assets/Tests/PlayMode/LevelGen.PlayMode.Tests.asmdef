@@ -9,7 +9,9 @@
     "Game.Enemy",
     "Game.Objectives",
     "StalkerAI.Runtime",
-    "Game.Audio"
+    "Game.Audio",
+    "Game.Jumpscare",
+    "Game.Run"
   ],
   "includePlatforms": [],
   "excludePlatforms": [],

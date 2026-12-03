@@ -1,4 +1,4 @@
-// Gives every enemy a voice as the director discovers it (enemies spawn after the level, and again after
+// Gives every enemy a voice (and StalkerFootsteps) as the director discovers it (enemies spawn after the level, and again after
 // every rebuild, so discovery is continuous rather than a one-off scan).
 using CS462.StalkerAI;
 using Game.Enemy;
@@ -17,7 +17,9 @@ namespace Game.Audio
 
         void Attach(Component enemy)
         {
-            if (enemy == null || enemy.GetComponent<EnemyVoice>() != null) return;
+            if (enemy == null) return;
+            if (enemy.GetComponent<StalkerFootsteps>() == null) enemy.gameObject.AddComponent<StalkerFootsteps>();
+            if (enemy.GetComponent<EnemyVoice>() != null) return;
             var voice = enemy.gameObject.AddComponent<EnemyVoice>();
             if (enemy is StalkerBoss boss) voice.Bind(boss);
             else if (enemy is EnemyAgent agent) voice.Bind(agent);
@@ -37,6 +39,9 @@ namespace Game.Audio
         public float breathVolume = 0.55f;
         public float growlVolume = 0.9f;
         public float shriekVolume = 0.7f;
+
+        /// <summary>Seconds after any stalker's shriek before another stalker may shriek.</summary>
+        const float SharedShriekCooldown = 4f;
 
         public Mood Current { get; private set; } = Mood.Search;
         public AudioSource Source { get; private set; }
@@ -123,7 +128,8 @@ namespace Game.Audio
             if (!_shriekedThisChase && d != null)
             {
                 _shriekedThisChase = true;
-                d.Play2D(ProceduralClips.Shriek(), shriekVolume, AudioBus.Enemy);
+                if (d.TryClaimShriek(SharedShriekCooldown))
+                    d.Play2D(ProceduralClips.Shriek(), shriekVolume, AudioBus.Enemy);
             }
             _nextBreath = Time.time + Random.Range(breathInterval.x, breathInterval.y);
         }

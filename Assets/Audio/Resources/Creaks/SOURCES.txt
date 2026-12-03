@@ -1,0 +1,9 @@
+Creaks and knocks. Loaded by Assets/Scripts/Audio/AmbientDrone.cs with Resources.LoadAll<AudioClip>("Creaks");
+every 8-25 s a 1.5-3 s slice of a random clip plays 6-15 m from the player. Empty folder = synthesized creaks.
+
+creaking-knocking-wood.mp3  <-  freesound_community-scary-creaking-knocking-wood-6103.mp3
+  Author: freesound_community (Pixabay's account for sounds imported from Freesound; original Freesound author not recorded)
+Added to the repo by Fil (commit 9438481 "Added Audio Files and key"), moved here so it loads from Resources.
+The original file name is in the author-title-id form that Pixabay download links use; the first part is the
+uploader. Licence not recorded in the repo: presumed Pixabay Content License (free use, no attribution required),
+confirm with Fil before release. Credit is given anyway.

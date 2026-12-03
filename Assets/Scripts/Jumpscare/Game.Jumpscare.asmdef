@@ -1,0 +1,6 @@
+{
+  "name": "Game.Jumpscare",
+  "rootNamespace": "Game.Jumpscare",
+  "references": ["StalkerAI.Runtime", "Game.Audio"],
+  "autoReferenced": true
+}

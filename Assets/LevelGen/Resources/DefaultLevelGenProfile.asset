@@ -35,6 +35,23 @@ MonoBehaviour:
   darkRoomChance: 0.15
   flickerChance: 0.25
   corridorLightSpacing: 7
+  difficulty:
+  - fromFloor: 1
+    stalkers: 3
+    stalkerSpeed: 1
+    extraDarkRoomChance: 0
+  - fromFloor: 2
+    stalkers: 3
+    stalkerSpeed: 1.03
+    extraDarkRoomChance: 0.08
+  - fromFloor: 3
+    stalkers: 4
+    stalkerSpeed: 1.05
+    extraDarkRoomChance: 0.15
+  - fromFloor: 5
+    stalkers: 4
+    stalkerSpeed: 1.06
+    extraDarkRoomChance: 0.25
   templates:
   - {fileID: 11400000, guid: bd51cb968739f204c82e2fae9c34ad47, type: 2}
   - {fileID: 11400000, guid: 31c596bfb78efef458e10798fe07b073, type: 2}
@@ -83,7 +100,10 @@ MonoBehaviour:
   killDirectionalLight: 1
   ambientLight: {r: 0.015, g: 0.015, b: 0.02, a: 1}
   fogEnabled: 1
-  fogDensity: 0.028
+  fogDensity: 0.045
   fogColor: {r: 0.02, g: 0.02, b: 0.025, a: 1}
+  lightIntensityScale: 0.9
+  lightRangeScale: 1
+  reflectionIntensity: 0.35
   bakeNavMesh: 1
   agentTypeId: 0

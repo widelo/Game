@@ -107,9 +107,16 @@ namespace LevelGen.Tests.PlayMode
             // wait out any lunge + cooldown already in flight so TriggerLunge is guaranteed to start one.
             var provider = animator.GetComponent<MonsterMoodProvider>();
             if (provider != null) provider.enabled = false;
+            // Hold every body still too: the model's local offset follows the root's facing and walk bob, so a
+            // stalker turning on patrol during the 1 s window moves the model as much as the lunge recovery does,
+            // and with several stalkers a patrolling neighbour could shove the subject's agent.
+            foreach (var boss in Object.FindObjectsByType<StalkerBoss>()) boss.enabled = false;
+            foreach (var placeholder in Object.FindObjectsByType<EnemyAgent>()) placeholder.enabled = false;
+            foreach (var navAgent in Object.FindObjectsByType<UnityEngine.AI.NavMeshAgent>())
+                if (navAgent.isOnNavMesh) { navAgent.isStopped = true; navAgent.velocity = Vector3.zero; }
             animator.Mood = Mood.Idle;
             float readyDeadline = Time.time + 3f;
-            while (!animator.LungeReady && Time.time < readyDeadline) yield return null;
+            while ((!animator.LungeReady || animator.Speed > 0.05f) && Time.time < readyDeadline) yield return null;
             Assert.IsTrue(animator.LungeReady, "lunge never came off cooldown");
             yield return null;
 

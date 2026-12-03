@@ -1,0 +1,8 @@
+Music. Loaded by Assets/Scripts/Audio/MusicBed.cs with Resources.LoadAll<AudioClip>("Music"); the first clip
+loops 2D at 0.22, ducked to 0.08 during a chase. Empty folder = no music.
+
+darkness-and-horror.ogg  <-  Assets/Darkness and Horror Soundtrack/Darkness and Horror.ogg
+  Unity Asset Store package "Darkness and Horror Soundtrack" (productId 56718, see the .meta AssetOrigin), added by
+  Fil in commit 9438481. Standard Unity Asset Store EULA. The vendor's readme is LICENSE-darkness-and-horror.txt.
+  The .wav copy in the package was dropped (same track, 20 MB).
+Import: Streaming.

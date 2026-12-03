@@ -45,6 +45,21 @@ namespace LevelGen.Tests.PlayMode
             Assert.IsTrue(drone.loop, "drone is not looping");
             Assert.IsTrue(drone.isPlaying, "drone is not playing");
 
+            // Recorded assets are optional: assert the wiring only for the folders that actually hold clips.
+            AudioClip[] ambience = Resources.LoadAll<AudioClip>(AmbientDrone.AmbiencePath);
+            if (ambience.Length > 0)
+            {
+                Assert.AreSame(director.Drone.AmbienceClip, drone.clip, "ambience clip present but not on the main bed");
+                Assert.IsNotNull(director.Drone.DroneSource, "synthesized drone should layer under the ambience");
+                Assert.IsTrue(director.Drone.DroneSource.isPlaying, "under-drone is not playing");
+            }
+            else Assert.IsNull(director.Drone.DroneSource, "no ambience clip, so no under-drone");
+
+            Assert.IsNotNull(director.Music, "MusicBed missing");
+            Assert.IsTrue(director.Music.Clip == null || director.Music.Source.isPlaying,
+                          "music clip present but not playing");
+            Assert.AreEqual(Resources.LoadAll<AudioClip>(MusicBed.MusicPath).Length > 0, director.Music.Clip != null);
+
             int listeners = 0;
             foreach (var l in Object.FindObjectsByType<AudioListener>(FindObjectsInactive.Include))
                 if (l.enabled && l.gameObject.activeInHierarchy) listeners++;
@@ -56,6 +71,9 @@ namespace LevelGen.Tests.PlayMode
             Assert.Greater(chime.samples, 0);
             Assert.IsNotNull(ProceduralClips.Footstep(true));
             Assert.IsNotNull(ProceduralClips.Creak());
+            AudioClip monsterStep = ProceduralClips.MonsterStep();
+            Assert.IsNotNull(monsterStep);
+            Assert.Greater(monsterStep.samples, 0, "MonsterStep has no samples");
             Assert.Less(ProceduralClips.TotalGenerationMs, 2000.0, "clip synthesis is far slower than budgeted");
         }
     }

@@ -1,0 +1,10 @@
+Ambience bed. Loaded by Assets/Scripts/Audio/AmbientDrone.cs with Resources.LoadAll<AudioClip>("Ambience");
+the first clip loops 2D at 0.4 with the synthesized drone under it at 0.15. Empty folder = synthesized drone only.
+
+haunted-house-ambience.mp3  <-  placidplace-haunted-house-ambience-21831.mp3
+  Author: placidplace
+Added to the repo by Fil (commit 9438481 "Added Audio Files and key"), moved here so it loads from Resources.
+The original file name is in the author-title-id form that Pixabay download links use; the first part is the
+uploader. Licence not recorded in the repo: presumed Pixabay Content License (free use, no attribution required),
+confirm with Fil before release. Credit is given anyway.
+Import: Streaming, Vorbis quality 0.7 (the file is 15 MB).
