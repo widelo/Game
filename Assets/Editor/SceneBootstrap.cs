@@ -42,7 +42,7 @@ namespace Game.Editor
 
         // ---- generated assets ----
         const string LevelGenFolder = "Assets/LevelGen";
-        const string TemplatesFolder = "Assets/LevelGen/Templates";
+        internal const string TemplatesFolder = "Assets/LevelGen/Templates";
         // The default profile lives in a Resources folder so LevelBuilder can find it by name at runtime
         // (Resources.Load) when its scene reference is empty - in the editor, in play mode and in builds.
         const string ResourcesFolder = "Assets/LevelGen/Resources";
@@ -180,7 +180,21 @@ namespace Game.Editor
             // Visible body for mirrors (layer "PlayerBody" = 30, hidden from the first-person camera by the body itself).
             EnsureLayerName(30, "PlayerBody");
             var bodyInstall = FindType("Game.Player.PlayerBody")?.GetMethod("Install", new[] { typeof(GameObject) });
-            if (bodyInstall != null) { bodyInstall.Invoke(null, new object[] { playerGo }); UnityEngine.Debug.Log("[SceneBootstrap] PlayerBody installed on the player (layer 30 PlayerBody)"); }
+            if (bodyInstall != null)
+            {
+                bodyInstall.Invoke(null, new object[] { playerGo });
+                // The teammate's player model (any model or prefab under a folder whose name contains
+                // "lowpolycharacter") replaces the primitive body when present; the primitives stay otherwise.
+                GameObject playerModel = FindPlayerModel();
+                var body = playerGo.GetComponent(FindType("Game.Player.PlayerBody"));
+                if (body != null && playerModel != null)
+                {
+                    var bso = new SerializedObject(body);
+                    SetObject(bso, "customModelPrefab", playerModel);
+                    bso.ApplyModifiedPropertiesWithoutUndo();
+                }
+                UnityEngine.Debug.Log($"[SceneBootstrap] PlayerBody installed (layer 30 PlayerBody) model={(playerModel != null ? AssetDatabase.GetAssetPath(playerModel) : "primitives")}");
+            }
 
             // ---- debug driver ----
             var debugGo = new GameObject("Debug");
@@ -344,7 +358,8 @@ namespace Game.Editor
 
         /// <summary>
         /// Creates (if missing) the default profile plus the four room templates (Procedural, TeammateRoom,
-        /// SpawnRoom, EndRoom) and returns the profile. Idempotent: existing asset FILES are reused, but every
+        /// SpawnRoom, EndRoom), auto-registers every other prefab in Assets/RoomFolder/Prefabs
+        /// (RoomPrefabRegistry), and returns the profile. Idempotent: existing asset FILES are reused, but every
         /// template value and the profile's exit / rotation knobs are FORCED from code and logged on each run.
         /// </summary>
         [MenuItem("CS462/Create Default Level Gen Assets")]
@@ -403,7 +418,13 @@ namespace Game.Editor
             var end = LoadOrCreate(EndTemplatePath, templateType);
             ConfigureEndRoom(end);
 
-            AssignTemplates(profile, new[] { procedural, teammate, spawn, end });
+            // 5. Every other prefab dropped into Assets/RoomFolder/Prefabs that no template references yet gets
+            //    its own auto-registered template (measured footprint, detected doorway). See RoomPrefabRegistry.
+            var auto = RoomPrefabRegistry.RegisterAll(out HashSet<UnityEngine.Object> autoDrop);
+
+            var all = new List<ScriptableObject> { procedural, teammate, spawn, end };
+            all.AddRange(auto);
+            AssignTemplates(profile, all.ToArray(), autoDrop);
             ConfigureProfileExit(profile);
 
             EditorUtility.SetDirty(profile);
@@ -748,7 +769,12 @@ namespace Game.Editor
         /// (the NavMesh bakes from colliders, so a floor without one is not a floor for our purposes).
         /// </summary>
         /// <summary>A collider that is wide, flat and at floor level, measured in the prefab root's local frame.</summary>
-        public static bool HasFloorCollider(GameObject prefab, Vector2 footprint, out string why)
+        public static bool HasFloorCollider(GameObject prefab, Vector2 footprint, out string why) =>
+            HasFloorCollider(prefab, footprint, false, out why);
+
+        /// <param name="addMissingColliders">Mirror LevelBuilder's addCollidersIfMissing: when the prefab has no
+        /// Collider at all, judge it with the MeshColliders the builder will add to its renderers.</param>
+        public static bool HasFloorCollider(GameObject prefab, Vector2 footprint, bool addMissingColliders, out string why)
         {
             // Collider.bounds is empty on a prefab ASSET (no physics scene); measure a throwaway instance instead.
             GameObject temp = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
@@ -756,6 +782,8 @@ namespace Game.Editor
             {
                 temp.transform.position = Vector3.zero;
                 temp.transform.rotation = Quaternion.identity;
+                if (addMissingColliders && temp.GetComponentsInChildren<Collider>(true).Length == 0)
+                    LevelGen.Unity.LevelBuilder.AddMeshCollidersToRenderers(temp, prefab);
                 Physics.SyncTransforms();
                 return HasFloorColliderOnInstance(temp, footprint, out why);
             }
@@ -768,7 +796,7 @@ namespace Game.Editor
             foreach (var col in instance.GetComponentsInChildren<Collider>(true))
             {
                 var wb = col.bounds;
-                Vector3 min = root.InverseTransformPoint(wb.min), max = root.InverseTransformPoint(wb.max);
+                Vector3 min = ToPlacementFrame(root, wb.min), max = ToPlacementFrame(root, wb.max);
                 float sx = Mathf.Abs(max.x - min.x), sy = Mathf.Abs(max.y - min.y), sz = Mathf.Abs(max.z - min.z);
                 float bottom = Mathf.Min(min.y, max.y);
                 if (sx >= footprint.x * 0.5f && sz >= footprint.y * 0.5f && sy <= 0.6f && bottom > -0.4f && bottom < 0.4f)
@@ -797,7 +825,7 @@ namespace Game.Editor
                     var corner = new Vector3((i & 1) == 0 ? wb.min.x : wb.max.x,
                                              (i & 2) == 0 ? wb.min.y : wb.max.y,
                                              (i & 4) == 0 ? wb.min.z : wb.max.z);
-                    var local = root.InverseTransformPoint(corner);
+                    var local = ToPlacementFrame(root, corner);
                     if (!any) { lb = new Bounds(local, Vector3.zero); any = true; } else lb.Encapsulate(local);
                 }
                 if (lb.size.y >= 0.5f || lb.max.y < -0.3f || lb.max.y > 0.3f) continue;
@@ -826,9 +854,10 @@ namespace Game.Editor
             centreXZ = Vector2.zero;
             if (prefab == null) return new Vector2(12f, 12f);
 
-            // Measure in the prefab ROOT's local space. The builder places the root at the room centre (plus
+            // Measure relative to the prefab ROOT. The builder places the root at the room centre (plus
             // prefabOffset), so what matters is where the geometry sits relative to the root, not where the
-            // root happens to be parked inside the prefab asset.
+            // root happens to be parked inside the prefab asset. The root's own scale is KEPT by the builder,
+            // so it is applied here too (see ToPlacementFrame).
             bool any = false;
             Bounds combined = default;
             var root = prefab.transform;
@@ -841,7 +870,7 @@ namespace Game.Editor
                     var corner = new Vector3((i & 1) == 0 ? wb.min.x : wb.max.x,
                                              (i & 2) == 0 ? wb.min.y : wb.max.y,
                                              (i & 4) == 0 ? wb.min.z : wb.max.z);
-                    var local = root.InverseTransformPoint(corner);
+                    var local = ToPlacementFrame(root, corner);
                     if (!any) { combined = new Bounds(local, Vector3.zero); any = true; }
                     else combined.Encapsulate(local);
                 }
@@ -860,7 +889,15 @@ namespace Game.Editor
             return size;
         }
 
-        static bool IgnoredForFootprint(Transform t, Transform root)
+        /// <summary>
+        /// World point -> the frame the builder places the prefab in. LevelBuilder OVERWRITES the root's position
+        /// and rotation (room centre + yaw) but KEEPS its authored scale, so measure with the root's position and
+        /// rotation removed and its scale applied. Same as InverseTransformPoint for an unscaled root.
+        /// </summary>
+        internal static Vector3 ToPlacementFrame(Transform root, Vector3 world) =>
+            Quaternion.Inverse(root.rotation) * (world - root.position);
+
+        internal static bool IgnoredForFootprint(Transform t, Transform root)
         {
             for (var cur = t; cur != null; cur = cur.parent)
             {
@@ -873,7 +910,8 @@ namespace Game.Editor
         static float RoundUpTo(float v, float step) => Mathf.Ceil(Mathf.Abs(v) / step) * step;
 
         /// <summary>Fills the profile's <c>templates</c> list with the given assets, in order.</summary>
-        static void AssignTemplates(ScriptableObject profile, ScriptableObject[] templates)
+        static void AssignTemplates(ScriptableObject profile, ScriptableObject[] templates,
+                                    HashSet<UnityEngine.Object> drop = null)
         {
             var so = new SerializedObject(profile);
             var list = so.FindProperty("templates");
@@ -889,7 +927,8 @@ namespace Game.Editor
             for (int i = 0; i < list.arraySize; i++)
             {
                 var existing = list.GetArrayElementAtIndex(i).objectReferenceValue;
-                if (existing != null && !ours.Contains(existing) && !wanted.Contains(existing as ScriptableObject))
+                if (existing != null && !ours.Contains(existing) && !wanted.Contains(existing as ScriptableObject) &&
+                    (drop == null || !drop.Contains(existing)))
                     wanted.Add((ScriptableObject)existing);
             }
             list.arraySize = wanted.Count;
@@ -900,7 +939,7 @@ namespace Game.Editor
                                   (wanted.Count > templates.Count(t => t != null) ? " (teammate templates kept)" : ""));
         }
 
-        static ScriptableObject LoadOrCreate(string path, Type type)
+        internal static ScriptableObject LoadOrCreate(string path, Type type)
         {
             var existing = AssetDatabase.LoadAssetAtPath<ScriptableObject>(path);
             if (existing != null) return existing;
@@ -916,7 +955,7 @@ namespace Game.Editor
             return created;
         }
 
-        static void EnsureFolder(string folder)
+        internal static void EnsureFolder(string folder)
         {
             if (AssetDatabase.IsValidFolder(folder)) return;
             string parent = Path.GetDirectoryName(folder).Replace('\\', '/');
@@ -956,11 +995,11 @@ namespace Game.Editor
             return null;
         }
 
-        static void SetInt(SerializedObject so, string n, int v) { var p = Find(so, n); if (p != null) { p.intValue = v; Note(n, v); } }
-        static void SetFloat(SerializedObject so, string n, float v) { var p = Find(so, n); if (p != null) { p.floatValue = v; Note(n, v); } }
-        static void SetBool(SerializedObject so, string n, bool v) { var p = Find(so, n); if (p != null) { p.boolValue = v; Note(n, v); } }
-        static void SetString(SerializedObject so, string n, string v) { var p = Find(so, n); if (p != null) { p.stringValue = v; Note(n, v); } }
-        static void SetEnum(SerializedObject so, string n, int v)
+        internal static void SetInt(SerializedObject so, string n, int v) { var p = Find(so, n); if (p != null) { p.intValue = v; Note(n, v); } }
+        internal static void SetFloat(SerializedObject so, string n, float v) { var p = Find(so, n); if (p != null) { p.floatValue = v; Note(n, v); } }
+        internal static void SetBool(SerializedObject so, string n, bool v) { var p = Find(so, n); if (p != null) { p.boolValue = v; Note(n, v); } }
+        internal static void SetString(SerializedObject so, string n, string v) { var p = Find(so, n); if (p != null) { p.stringValue = v; Note(n, v); } }
+        internal static void SetEnum(SerializedObject so, string n, int v)
         {
             var p = Find(so, n);
             if (p == null) return;
@@ -968,25 +1007,25 @@ namespace Game.Editor
             string label = p.propertyType == SerializedPropertyType.Enum && v >= 0 && v < p.enumNames.Length ? p.enumNames[v] : v.ToString();
             Note(n, label);
         }
-        static void SetObject(SerializedObject so, string n, UnityEngine.Object v)
+        internal static void SetObject(SerializedObject so, string n, UnityEngine.Object v)
         {
             var p = Find(so, n);
             if (p == null) return;
             p.objectReferenceValue = v;
             Note(n, v != null ? (AssetDatabase.GetAssetPath(v) is string ap && ap.Length > 0 ? ap : v.name) : "null");
         }
-        static void SetVector3(SerializedObject so, string n, Vector3 v) { var p = Find(so, n); if (p != null) { p.vector3Value = v; Note(n, v.ToString("F3")); } }
+        internal static void SetVector3(SerializedObject so, string n, Vector3 v) { var p = Find(so, n); if (p != null) { p.vector3Value = v; Note(n, v.ToString("F3")); } }
 
         // ---- write log: generated-asset writes between BeginLog and EndLog are collected and printed per asset ----
         static List<string> _writeLog;
 
-        static SerializedObject BeginLog(ScriptableObject asset)
+        internal static SerializedObject BeginLog(ScriptableObject asset)
         {
             _writeLog = new List<string>();
             return new SerializedObject(asset);
         }
 
-        static void EndLog(SerializedObject so, ScriptableObject asset)
+        internal static void EndLog(SerializedObject so, ScriptableObject asset)
         {
             so.ApplyModifiedPropertiesWithoutUndo();
             EditorUtility.SetDirty(asset);
@@ -1004,7 +1043,7 @@ namespace Game.Editor
         /// Allowed doors may be authored either as one DoorSides mask or as four bools, depending on how the
         /// RoomTemplateAsset is authored. Both are written if present.
         /// </summary>
-        static void SetAllowedDoors(SerializedObject so, LevelGen.Core.DoorSides sides)
+        internal static void SetAllowedDoors(SerializedObject so, LevelGen.Core.DoorSides sides)
         {
             Note("allowedDoors", sides);
             var mask = so.FindProperty("allowedDoors") ?? so.FindProperty("doorSides");
@@ -1137,6 +1176,19 @@ namespace Game.Editor
             slot.stringValue = name;
             tagManager.ApplyModifiedPropertiesWithoutUndo();
             UnityEngine.Debug.Log($"[SceneBootstrap] layer {index} named '{name}'");
+        }
+
+        /// <summary>First prefab or model asset under a folder named like "lowpolycharacter*"; null when the teammate has not pushed it yet.</summary>
+        static GameObject FindPlayerModel()
+        {
+            foreach (string guid in AssetDatabase.FindAssets("t:Prefab t:Model", new[] { "Assets" }))
+            {
+                string path = AssetDatabase.GUIDToAssetPath(guid);
+                if (path.IndexOf("lowpolycharacter", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                var go = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+                if (go != null) return go;
+            }
+            return null;
         }
 
     }

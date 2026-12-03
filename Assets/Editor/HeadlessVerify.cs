@@ -47,9 +47,12 @@ namespace Game.Editor
     ///  - Game.Objectives.ObjectiveTracker.Spawn(layout) is invoked (edit mode has no OnLevelBuilt subscribers):
     ///    an ExitGate within 2 m of builder.ExitDoorwayPoint, a KeyPickup within 1.5 m of every key room centre,
     ///    every key and the gate reachable on the NavMesh from spawn. Types resolved by NAME;
-    ///  - every prefab-template room: the prefab instance's yaw == Room.TemplateRotationDeg; for SpawnRoom and
-    ///    EndRoom, a 1.2 m sphere 1 m inside the doorway (y 1.2) overlaps NO prefab collider (floor/ceiling
-    ///    slabs excluded) - proof that rotation turned the authored opening onto the corridor;
+    ///  - every prefab-template room: the prefab instance's yaw == Room.TemplateRotationDeg; for every prefab
+    ///    template with a known doorway side (not All), a 1.2 m sphere 1 m inside the doorway (y 1.2) overlaps
+    ///    NO prefab collider (floor/ceiling slabs excluded) - proof that rotation turned the authored opening
+    ///    onto the corridor; every prefab-template room also gets the instance / footprint / floor checks;
+    ///  - every prefab template with a known doorway side is placed at least once over the sweep (counts per
+    ///    template are logged);
     ///  - EndRoom and SpawnRoom templates must each be placed on >= 75% of the seeds (15 of 20).
     ///
     /// Run: Unity.exe -batchmode -nographics -quit -projectPath ... -executeMethod Game.Editor.HeadlessVerify.BuildLevels
@@ -77,9 +80,11 @@ namespace Game.Editor
         /// <summary>Fraction of seeds on which SpawnRoom / EndRoom must be placed (15 of 20).</summary>
         const float RequiredSpecialRoomShare = 0.75f;
 
-        const float DoorwayProbeInset = 1.0f;
+        // Probe just the doorway itself (reach ~1.4 m inside): a furnished prefab may have a sink or a
+        // stall wall two metres in, which is fine for the player and must not read as a blocked door.
+        const float DoorwayProbeInset = 0.5f;
         const float DoorwayProbeHeight = 1.2f;
-        const float DoorwayProbeRadius = 1.2f;
+        const float DoorwayProbeRadius = 0.9f;
         const float GateMaxDistance = 2.0f;
         const float KeyMaxDistance = 1.5f;
 
@@ -167,6 +172,7 @@ namespace Game.Editor
                              "(is it in the profile's templates list, and does its footprint fit a lattice cell?)");
             CheckBedSweep(propMap, bedInstances, fittedProps, seedCount, failures);
             CheckSpecialRoomSweep(seedCount, spawnSeeds, endSeeds, rotatedPrefabRooms, templateTotals, failures);
+            CheckPrefabTemplateSweep(seedCount, templateTotals, failures);
 
             if (failures.Count > 0)
             {
@@ -273,6 +279,7 @@ namespace Game.Editor
                 failures.Add($"template \"{PrefabTemplateName}\" was never placed in {seedCount} seeds");
             CheckBedSweep(propMap, bedInstances, fittedProps, seedCount, failures);
             CheckSpecialRoomSweep(seedCount, spawnSeeds, endSeeds, rotatedPrefabRooms, templateTotals, failures);
+            CheckPrefabTemplateSweep(seedCount, templateTotals, failures);
 
             if (failures.Count > 0)
             {
@@ -384,12 +391,14 @@ namespace Game.Editor
             if (propObjects != layoutProps)
                 failures.Add($"seed {seed}: {propObjects} Prop_* objects != {layoutProps} layout props");
 
-            // ---- v3: prefab rooms reached the scene ----
+            // ---- v3: prefab rooms reached the scene (every prefab template, not only TeammateRoom) ----
             foreach (var room in layout.Rooms)
             {
-                if (room.TemplateName != PrefabTemplateName) continue;
-                stats.PrefabRooms++;
-                CheckPrefabRoom(seed, builder, room, prefabName, failures);
+                if (string.IsNullOrEmpty(room.TemplateName)) continue;
+                if (room.TemplateName == PrefabTemplateName) stats.PrefabRooms++;
+                string roomPrefab = room.TemplateName == PrefabTemplateName ? prefabName : null;
+                if (roomPrefab == null && !s_templatePrefabs.TryGetValue(room.TemplateName, out roomPrefab)) continue;
+                CheckPrefabRoom(seed, builder, room, roomPrefab, failures);
             }
 
             // ---- NavMesh ----
@@ -517,8 +526,8 @@ namespace Game.Editor
 
             if (string.IsNullOrEmpty(prefabName))
             {
-                UnityEngine.Debug.LogWarning($"[HeadlessVerify] seed={seed} room {room.Id}: no prefab name resolved from " +
-                                             $"{TeammateTemplateAssetPath} - prefab-instance check skipped");
+                UnityEngine.Debug.LogWarning($"[HeadlessVerify] seed={seed} room {room.Id}: no prefab name resolved for " +
+                                             $"template {room.TemplateName} - prefab-instance check skipped");
             }
             else
             {
@@ -625,9 +634,18 @@ namespace Game.Editor
         /// <summary>Template name -> prefab GameObject name, for every template in the profile that has a prefab.</summary>
         static Dictionary<string, string> s_templatePrefabs = new Dictionary<string, string>();
 
+        /// <summary>Template name -> authored door sides, for the same templates as <see cref="s_templatePrefabs"/>.</summary>
+        static Dictionary<string, DoorSides> s_templateDoors = new Dictionary<string, DoorSides>();
+
+        /// <summary>A prefab template with a doorway on a known side (not None, not All).</summary>
+        static bool HasDetectedDoor(string templateName) =>
+            !string.IsNullOrEmpty(templateName) && s_templateDoors.TryGetValue(templateName, out var d) &&
+            d != DoorSides.None && d != DoorSides.All;
+
         static Dictionary<string, string> ReadTemplatePrefabs(LevelBuilder builder)
         {
             var map = new Dictionary<string, string>();
+            s_templateDoors = new Dictionary<string, DoorSides>();
             Object profile = new SerializedObject(builder).FindProperty("profile")?.objectReferenceValue;
             if (profile == null) profile = AssetDatabase.LoadAssetAtPath<ScriptableObject>(SceneBootstrap.ProfileAssetPath);
             if (profile == null) return map;
@@ -643,6 +661,7 @@ namespace Game.Editor
                 string name = so.FindProperty("templateName")?.stringValue;
                 if (string.IsNullOrEmpty(name)) name = t.name;
                 map[name] = prefab.name;
+                if (t is RoomTemplateAsset rta) s_templateDoors[name] = rta.AllowedDoors;
             }
             UnityEngine.Debug.Log("[HeadlessVerify] prefab templates: " +
                                   (map.Count == 0 ? "(none)" : string.Join(", ", map.Select(kv => $"{kv.Key}->{kv.Value}"))));
@@ -713,7 +732,7 @@ namespace Game.Editor
 
         /// <summary>
         /// For every room built from a prefab template: the prefab instance's yaw must equal the layout's
-        /// TemplateRotationDeg. For SpawnRoom / EndRoom additionally: nothing solid from the prefab within
+        /// TemplateRotationDeg. For every template with a known door side additionally: nothing solid from the prefab within
         /// <see cref="DoorwayProbeRadius"/> of a point 1 m inside the doorway at 1.2 m height. Floor and ceiling
         /// slabs (bounds entirely below 0.3 m or above 2.5 m) are excluded - only walls can block a doorway.
         /// Returns the number of prefab rooms with a non-zero rotation.
@@ -745,24 +764,34 @@ namespace Game.Editor
                     failures.Add($"seed {seed}: room {room.Id} ({room.TemplateName}) prefab yaw {instance.eulerAngles.y:F1} " +
                                  $"!= TemplateRotationDeg {want}");
 
-                if (room.TemplateName != SpawnTemplateName && room.TemplateName != EndTemplateName) continue;
+                // Doorway probe: every prefab template whose doorway side is known (an All-sides template is a
+                // registered room with no detected opening - nothing to probe, it is a sealed dead end).
+                if (!HasDetectedDoor(room.TemplateName)) continue;
                 if (room.CorridorIds.Count == 0) { failures.Add($"seed {seed}: {room.TemplateName} room {room.Id} has no corridor"); continue; }
 
                 int corridorId = room.CorridorIds[0];
                 Vector3 door = builder.RoomDoorwayWorld(room.Id, corridorId);
                 Vector3 outward = SideVector(builder.RoomDoorSide(room.Id, corridorId));
-                Vector3 probe = door - outward * DoorwayProbeInset + Vector3.up * DoorwayProbeHeight;
-
-                var blockers = Physics.OverlapSphere(probe, DoorwayProbeRadius, ~0, QueryTriggerInteraction.Ignore)
-                    .Where(c => c.transform.IsChildOf(instance))
-                    .Where(c => c.bounds.max.y > 0.3f && c.bounds.min.y < 2.5f)
-                    // Only wall-sized geometry blocks a doorway. Small props an author hangs on the door
-                    // (a padlock, a sign, a handle) are not a mis-rotated room.
-                    .Where(c => Mathf.Max(c.bounds.size.x, c.bounds.size.y, c.bounds.size.z) >= 1.0f)
-                    .Select(c => c.name).ToList();
-                if (blockers.Count > 0)
+                // A corridor is 3.2 m wide and meets the wall at its midpoint. Sample three points across that
+                // width; the doorway counts as open if ANY sample is clear, so a pillar or low partition in
+                // the middle of a wide authored opening (a bathroom with open stalls) is not a false failure.
+                Vector3 tangent = Vector3.Cross(Vector3.up, outward).normalized;
+                string blockedReport = null; bool anyClear = false;
+                foreach (float t in new[] { 0f, -1.2f, 1.2f })
+                {
+                    Vector3 probe = door - outward * DoorwayProbeInset + tangent * t + Vector3.up * DoorwayProbeHeight;
+                    var blockers = Physics.OverlapSphere(probe, DoorwayProbeRadius, ~0, QueryTriggerInteraction.Ignore)
+                        .Where(c => c.transform.IsChildOf(instance))
+                        .Where(c => c.bounds.max.y > 0.3f && c.bounds.min.y < 2.5f)
+                        .Where(c => Mathf.Max(c.bounds.size.x, c.bounds.size.y, c.bounds.size.z) >= 1.0f)
+                        .ToList();
+                    if (blockers.Count == 0) { anyClear = true; break; }
+                    if (blockedReport == null)
+                        blockedReport = string.Join(", ", blockers.Select(c => $"{c.name} [{c.bounds.size.x:F1} x {c.bounds.size.y:F1} x {c.bounds.size.z:F1} m, y {c.bounds.min.y:F2}..{c.bounds.max.y:F2}]"));
+                }
+                if (!anyClear)
                     failures.Add($"seed {seed}: {room.TemplateName} room {room.Id} (rot {want}, door {builder.RoomDoorSide(room.Id, corridorId)}) " +
-                                 $"doorway blocked by prefab collider(s) {string.Join(", ", blockers)} at {probe} - the " +
+                                 $"doorway blocked across its full width by prefab collider(s) {blockedReport} - the " +
                                  "authored opening is not facing the corridor (door side flag or rotation wrong)");
             }
             return rotated;
@@ -863,6 +892,28 @@ namespace Game.Editor
             if (endSeeds < need)
                 failures.Add($"template \"{EndTemplateName}\" placed on {endSeeds}/{seedCount} seeds, need >= {need} " +
                              "(rotation should let a one-door prefab fit any exit leaf)");
+        }
+
+        /// <summary>
+        /// Every prefab template in the profile is counted; each one whose doorway side is known must be placed at
+        /// least once over the sweep (an auto-registered room that never appears is the quiet failure mode of
+        /// drop-in rooms - usually a footprint too big for a lattice cell). All-sides templates are only reported.
+        /// </summary>
+        static void CheckPrefabTemplateSweep(int seedCount, Dictionary<string, int> templateTotals, List<string> failures)
+        {
+            var parts = new List<string>();
+            foreach (var kv in s_templatePrefabs.OrderBy(kv => kv.Key))
+            {
+                templateTotals.TryGetValue(kv.Key, out int n);
+                bool required = HasDetectedDoor(kv.Key);
+                s_templateDoors.TryGetValue(kv.Key, out var doors);
+                parts.Add($"{kv.Key} x{n} (door {doors}{(required ? "" : ", not required")})");
+                if (required && n < 1)
+                    failures.Add($"prefab template \"{kv.Key}\" (prefab {kv.Value}, door {doors}) was never placed in {seedCount} " +
+                                 "seeds - does its footprint fit a lattice cell?");
+            }
+            UnityEngine.Debug.Log($"[HeadlessVerify] prefab templates over {seedCount} seeds: " +
+                                  (parts.Count == 0 ? "(none)" : string.Join(", ", parts)));
         }
 
         // ------------------------------------------------------------------ v5 checks (demo build)

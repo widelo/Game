@@ -1,6 +1,6 @@
 // Three stalkers per floor, spread out, and the shared player/stalker pace.
 //
-//  * Main spawns AStarDirector.enemyCount (3) stalkers, each in its own non-spawn room, on the NavMesh.
+//  * Main spawns the floor-1 difficulty row's stalker count, each in its own non-spawn room, on the NavMesh.
 //  * StalkerSpawnPlanner, over 100 generated floors: distinct rooms, deepest room first, no start next to the
 //    spawn when the floor has enough deeper rooms, and never more bunched up than plain farthest-first.
 //  * MovementPace scales every stalker's agent speed (the player side is the same multiplier in
@@ -57,8 +57,14 @@ namespace LevelGen.Tests.PlayMode
             yield return LoadMainAndWaitForStalkers(d => director = d);
 
             Assert.IsNotNull(director, "Main.unity has no AStarDirector");
-            Assert.AreEqual(3, director.enemyCount, "Main.unity's director should ask for 3 stalkers (regenerate Main)");
-            Assert.AreEqual(3, director.Bosses.Count, $"stalkers spawned (status: {director.Status})");
+            // The stalker count is the profile's floor-1 difficulty row (tuned for the demo), not a constant.
+            int expected = director.enemyCount;
+            var builderForCurve = Object.FindAnyObjectByType<LevelGen.Unity.LevelBuilder>();
+            if (builderForCurve != null && builderForCurve.Profile != null
+                && builderForCurve.Profile.TryDifficultyFor(1, out var row) && row.stalkers > 0)
+                expected = row.stalkers;
+            Assert.GreaterOrEqual(expected, 1, "floor 1 must spawn at least one stalker");
+            Assert.AreEqual(expected, director.Bosses.Count, $"stalkers spawned (status: {director.Status})");
             Assert.AreEqual(director.Bosses.Count, director.SpawnRooms.Count, "one recorded start room per stalker");
 
             LevelLayout layout = director.builder.CurrentLayout;
