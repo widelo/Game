@@ -11,7 +11,11 @@
     "StalkerAI.Runtime",
     "Game.Audio",
     "Game.Jumpscare",
-    "Game.Run"
+    "Game.Run",
+    "Game.Lantern",
+    "Game.Creeper",
+    "Game.Weapons",
+    "Game.Items"
   ],
   "includePlatforms": [],
   "excludePlatforms": [],

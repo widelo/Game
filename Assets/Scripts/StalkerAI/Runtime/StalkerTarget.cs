@@ -18,6 +18,7 @@ namespace CS462.StalkerAI
         public event Action<StalkerTarget> Defeated;
         public float Health { get; private set; }
         public bool Alive => Health > 0f;
+        /// <summary>True during the post-spawn grace window in which TakeDamage is ignored.</summary>
         public bool Protected => Time.time < protectedUntil;
         float protectedUntil;
 
@@ -25,6 +26,17 @@ namespace CS462.StalkerAI
 
         public void ResetHealth(float protectionSeconds)
         { Health = Mathf.Max(1f, maxHealth); protectedUntil = Time.time + Mathf.Max(0f, protectionSeconds); }
+
+        /// <summary>Restores health up to maxHealth; returns the amount actually healed. Used by medkits.</summary>
+        public float Heal(float amount)
+        {
+            float before = Health;
+            Health = Mathf.Min(maxHealth, Health + Mathf.Max(0f, amount));
+            float healed = Health - before;
+            if (healed > 0f) onHealed.Invoke();
+            return healed;
+        }
+        public UnityEngine.Events.UnityEvent onHealed = new UnityEngine.Events.UnityEvent();
 
         public bool TakeDamage(float damage)
         {

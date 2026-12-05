@@ -166,6 +166,23 @@ versions — it is a level ID for a fixed set of settings.
 
 ---
 
+## 8. Threats and items per floor
+
+The profile's difficulty row for the floor (`FloorDifficulty`: `creepers`, `medkits`, `tripwires`, `oilCans`,
+`lanternOilSeconds`) says *how many*; gameplay code places them after every build, the same way the objectives
+are placed (§5). The generator itself does not know about them.
+
+- **Creepers, medkits and oil cans go in rooms** at a corridor (BFS) distance of **at least 2 from spawn**, so
+  nothing waits at the door you start behind. **Never the spawn room, never the exit room.** Creepers stand on
+  the baked NavMesh.
+- **Trip wires go in corridors**, strung across the corridor at its midpoint so they cover the full width:
+  there is no stepping around one.
+- Each system lives in its own assembly (`Game.Creeper`, `Game.Items`, `Game.Lantern`, `Game.Weapons`) and is
+  installed into `Main.unity` by `SceneBootstrap`; see [EXTENDING.md](EXTENDING.md#11-adding-a-new-item-or-enemy-type-the-self-install-pattern).
+- `CS462 > Headless Verify` checks every seed: creeper, medkit, trip wire and oil can counts equal the floor-1
+  row; every creeper is on the NavMesh in a room that is neither spawn nor exit; every trip wire sits within
+  0.5 m of a corridor midpoint and its collider spans at least 90 % of the corridor width.
+
 # FAQ
 
 ### "If we gave you a prefab could we generate a floor under it?"

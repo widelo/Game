@@ -1,0 +1,14 @@
+{
+  "name": "Game.Weapons",
+  "rootNamespace": "Game.Weapons",
+  "references": [
+    "LevelGen.Core",
+    "LevelGen.Unity",
+    "Game.Player",
+    "Game.Enemy",
+    "StalkerAI.Runtime",
+    "Game.Run",
+    "Game.Debug"
+  ],
+  "autoReferenced": true
+}

@@ -115,6 +115,7 @@ namespace Game.Editor
             public Dictionary<string, int> TemplateCounts;
             public bool SpawnTemplatePlaced, EndTemplatePlaced;
             public int RotatedPrefabRooms;
+            public int Creepers, Medkits, Tripwires, OilCans;   // -1 when the system is absent
         }
 
         // ------------------------------------------------------------------ the 20-seed smoke run
@@ -135,6 +136,7 @@ namespace Game.Editor
             s_templatePrefabs = ReadTemplatePrefabs(builder);
 
             var failures = new List<string>();
+            CheckPlayerComponents(failures);
             int prefabRoomCount = 0;   // rooms built from PrefabTemplateName, summed over every seed
             int bedInstances = 0, fittedProps = 0;
             int spawnSeeds = 0, endSeeds = 0, rotatedPrefabRooms = 0;
@@ -160,6 +162,7 @@ namespace Game.Editor
                           $"buildMs={s.BuildMs} " +
                           $"spawnDoors={SpawnDoors(builder)} exit={ExitSummary(builder)} " +
                           $"beds={s.BedInstances} fittedProps={s.FittedProps} enemies={s.Enemies} " +
+                          $"creepers={N(s.Creepers)} medkits={N(s.Medkits)} wires={N(s.Tripwires)} oilCans={N(s.OilCans)} " +
                           $"templates={{{s.TemplateUsage}}}");
             }
 
@@ -207,6 +210,7 @@ namespace Game.Editor
             s_templatePrefabs = ReadTemplatePrefabs(builder);
 
             var failures = new List<string>();
+            CheckPlayerComponents(failures);
             int bedInstances = 0, fittedProps = 0;
             int spawnSeeds = 0, endSeeds = 0, rotatedPrefabRooms = 0;
             var templateTotals = new Dictionary<string, int>();
@@ -421,6 +425,9 @@ namespace Game.Editor
 
             // ---- v6: keys + exit gate exist where the layout says, and are reachable ----
             CheckObjectives(seed, builder, layout, spawnHit.position, failures);
+
+            // ---- per-floor threats and items against the profile's floor row ----
+            CheckFloorSystems(seed, builder, layout, failures, ref stats);
 
             var widened = new List<int>();
             var authoredRooms = new List<string>();
@@ -1098,6 +1105,205 @@ namespace Game.Editor
             if (p != null && p.PropertyType == typeof(int)) return (int)p.GetValue(target);
             return fallback;
         }
+
+        // ------------------------------------------------------------------ per-floor threats and items
+
+        // Every type is resolved by name: Game.Creeper / Game.Items / Game.Lantern / Game.Weapons may be absent, and a
+        // missing type skips its check with one warning per run. Name lists cover the obvious spellings.
+        const string CreeperSpawnerTypeName = "Game.Creeper.CreeperSpawner";
+        const string ItemSpawnerTypeName = "Game.Items.ItemSpawner";
+        static readonly string[] CreeperTypeNames = { "Game.Creeper.Creeper", "Game.Creeper.CreeperAI", "Game.Creeper.CreeperController" };
+        static readonly string[] MedkitTypeNames = { "Game.Items.Medkit", "Game.Items.MedkitPickup" };
+        static readonly string[] TripwireTypeNames = { "Game.Items.TripWire", "Game.Items.Tripwire" };
+        static readonly string[] OilCanTypeNames = { "Game.Lantern.OilCanPickup", "Game.Items.OilCanPickup", "Game.Items.OilCan" };
+        const string LanternSystemTypeName = "Game.Lantern.LanternSystem";   // places the oil cans
+        /// <summary>A trip wire's collider must cover at least this fraction of its corridor's width.</summary>
+        const float WireMinSpanFraction = 0.9f;
+        /// <summary>A trip wire must sit within this many metres (XZ) of a corridor midpoint.</summary>
+        const float WireMaxMidpointDistance = 0.5f;
+        static readonly HashSet<string> s_floorWarnings = new HashSet<string>();
+
+        static void WarnOnce(string key, string msg)
+        {
+            if (s_floorWarnings.Add(key)) UnityEngine.Debug.LogWarning("[HeadlessVerify] " + msg);
+        }
+
+        static System.Type FindFirstType(string[] names)
+        {
+            foreach (var n in names) { var t = FindTypeByName(n); if (t != null) return t; }
+            return null;
+        }
+
+        static Component[] LiveObjects(System.Type t) =>
+            Object.FindObjectsByType(t, FindObjectsInactive.Exclude, FindObjectsSortMode.None).OfType<Component>().ToArray();
+
+        /// <summary>
+        /// Finds the system in the scene, calls its public <paramref name="clearName"/>() then
+        /// <paramref name="spawnName"/>(LevelLayout) (edit mode runs no OnLevelBuilt handlers or coroutines), and
+        /// returns the objects from its public <paramref name="listName"/> list, or null to fall back to a scene scan.
+        /// </summary>
+        static bool RunSpawner(int seed, string typeName, string clearName, string spawnName, string listName,
+                               LevelLayout layout, List<string> failures, out Component[] listed)
+        {
+            listed = null;
+            var type = FindTypeByName(typeName);
+            if (type == null) { WarnOnce(typeName, $"{typeName} not present - its count checks skipped"); return false; }
+            var system = Object.FindAnyObjectByType(type) as Component;
+            if (system == null)
+            {
+                WarnOnce(typeName + "#scene", $"no {type.Name} in Main.unity (regenerate the scene) - its count checks skipped");
+                return false;
+            }
+            const BindingFlags Pub = BindingFlags.Public | BindingFlags.Instance;
+            var clear = clearName != null ? type.GetMethod(clearName, Pub, null, System.Type.EmptyTypes, null) : null;
+            var spawn = type.GetMethod(spawnName, Pub, null, new[] { typeof(LevelLayout) }, null);
+            if (spawn == null)
+            {
+                WarnOnce(typeName + "#spawn", $"{type.Name} has no public {spawnName}(LevelLayout) - its count checks skipped");
+                return false;
+            }
+            MethodInfo current = clear;
+            try
+            {
+                clear?.Invoke(system, null);
+                current = spawn;
+                spawn.Invoke(system, new object[] { layout });
+            }
+            catch (TargetInvocationException e)
+            {
+                failures.Add($"seed {seed}: {type.Name}.{current.Name} threw {e.InnerException?.GetType().Name}: {e.InnerException?.Message}");
+                return false;
+            }
+            var list = listName != null ? type.GetProperty(listName, Pub) : null;
+            if (list != null && list.GetValue(system) is IEnumerable items)
+                listed = items.OfType<Component>().Where(c => c != null).ToArray();
+            else if (listName != null)
+                WarnOnce(typeName + "#list", $"{type.Name} has no public {listName} list - counting by scene scan");
+            return true;
+        }
+
+        /// <summary>Count one item type against the floor row; -1 when the type is absent.</summary>
+        static int CheckCount(int seed, string label, string[] typeNames, Component[] listed, int want, List<string> failures, out Component[] objs)
+        {
+            objs = listed;
+            if (objs == null)
+            {
+                var t = FindFirstType(typeNames);
+                if (t == null) { WarnOnce(label, $"no {label} type ({string.Join(" / ", typeNames)}) - {label} count skipped"); return -1; }
+                objs = LiveObjects(t);
+            }
+            if (objs.Length != want) failures.Add($"seed {seed}: {objs.Length} {label} objects, floor row says {want}");
+            return objs.Length;
+        }
+
+        static void CheckFloorSystems(int seed, LevelBuilder builder, LevelLayout layout, List<string> failures, ref SeedStats stats)
+        {
+            stats.Creepers = stats.Medkits = stats.Tripwires = stats.OilCans = -1;
+            var profile = builder.Profile;
+            if (profile == null || !profile.TryDifficultyFor(builder.DifficultyFloor, out FloorDifficulty row))
+            {
+                WarnOnce("curve", "profile has no difficulty curve - creeper / item checks skipped");
+                return;
+            }
+
+            // ---- creepers: count == row, each on the NavMesh inside a room that is neither spawn nor exit ----
+            if (RunSpawner(seed, CreeperSpawnerTypeName, "Clear", "Spawn", "Creepers", layout, failures, out var listedCreepers))
+            {
+                stats.Creepers = CheckCount(seed, "creeper", CreeperTypeNames, listedCreepers, row.creepers, failures, out var creepers);
+                foreach (var c in creepers ?? new Component[0])
+                {
+                    Vector3 p = c.transform.position;
+                    if (!NavMesh.SamplePosition(p, out var hit, 1.0f, NavMesh.AllAreas) ||
+                        Vector2.Distance(new Vector2(p.x, p.z), new Vector2(hit.position.x, hit.position.z)) > 0.5f)
+                        failures.Add($"seed {seed}: creeper {c.name} at {p} is not on the NavMesh");
+                    Room room = RoomContaining(builder, layout, p);
+                    if (room == null) failures.Add($"seed {seed}: creeper {c.name} at {p} is not inside any room");
+                    else if (room.Role == RoomRole.Spawn || room.Role == RoomRole.Exit)
+                        failures.Add($"seed {seed}: creeper {c.name} is in the {room.Role} room {room.Id}");
+                }
+            }
+
+            // ---- items: medkits, trip wires, oil cans ----
+            if (RunSpawner(seed, ItemSpawnerTypeName, "Clear", "Spawn", null, layout, failures, out _))
+            {
+                stats.Medkits = CheckCount(seed, "medkit", MedkitTypeNames, null, row.medkits, failures, out _);
+                stats.Tripwires = CheckCount(seed, "trip wire", TripwireTypeNames, null, row.tripwires, failures, out var wires);
+                Physics.SyncTransforms();
+                foreach (var w in wires ?? new Component[0]) CheckWire(seed, builder, layout, w, failures);
+            }
+
+            // ---- oil cans (placed by the lantern system) ----
+            if (RunSpawner(seed, LanternSystemTypeName, "ClearOilCans", "SpawnOilCans", "OilCans", layout, failures, out var listedCans))
+                stats.OilCans = CheckCount(seed, "oil can", OilCanTypeNames, listedCans, row.oilCans, failures, out _);
+        }
+
+        static Room RoomContaining(LevelBuilder builder, LevelLayout layout, Vector3 p)
+        {
+            foreach (var r in layout.Rooms)
+            {
+                Vector3 c = builder.RoomWorldCenter(r.Id);
+                if (Mathf.Abs(p.x - c.x) <= r.HalfX && Mathf.Abs(p.z - c.z) <= r.HalfZ) return r;
+            }
+            return null;
+        }
+
+        /// <summary>The wire sits within 0.5 m of a corridor midpoint (whole corridor or one leg) and its collider spans >= 90% of the width.</summary>
+        static void CheckWire(int seed, LevelBuilder builder, LevelLayout layout, Component wire, List<string> failures)
+        {
+            Vector3 p = wire.transform.position;
+            float best = float.MaxValue; Corridor bestC = null; Vector3 bestDir = Vector3.right;
+            foreach (var c in layout.Corridors)
+            {
+                if (c.Path.Count < 2) continue;
+                var mids = new List<(Vector3 mid, Vector3 dir)>
+                {
+                    (LevelBuilder.ToWorld((c.Path[0] + c.Path[c.Path.Count - 1]) * 0.5),
+                     LevelBuilder.ToWorld(c.Path[c.Path.Count - 1]) - LevelBuilder.ToWorld(c.Path[0]))
+                };
+                for (int i = 0; i + 1 < c.Path.Count; i++)
+                    mids.Add((LevelBuilder.ToWorld((c.Path[i] + c.Path[i + 1]) * 0.5),
+                              LevelBuilder.ToWorld(c.Path[i + 1]) - LevelBuilder.ToWorld(c.Path[i])));
+                foreach (var (mid, dir) in mids)
+                {
+                    float d = Vector2.Distance(new Vector2(p.x, p.z), new Vector2(mid.x, mid.z));
+                    if (d < best) { best = d; bestC = c; bestDir = dir; }
+                }
+            }
+            if (bestC == null || best > WireMaxMidpointDistance)
+            {
+                failures.Add($"seed {seed}: trip wire {wire.name} at {p} is {best:F2} m from the nearest corridor midpoint (max {WireMaxMidpointDistance})");
+                return;
+            }
+            var col = wire.GetComponentInChildren<Collider>(true);
+            if (col == null) { failures.Add($"seed {seed}: trip wire {wire.name} has no Collider"); return; }
+            float width = bestC.Width > 0 ? (float)bestC.Width : builder.Profile.corridorWidth;
+            // Corridor legs are axis-aligned: the span is the collider's extent across the leg's direction.
+            float span = Mathf.Abs(bestDir.x) >= Mathf.Abs(bestDir.z) ? col.bounds.size.z : col.bounds.size.x;
+            if (span < WireMinSpanFraction * width)
+                failures.Add($"seed {seed}: trip wire {wire.name} in corridor {bestC.Id} spans {span:F2} m of {width:F2} m (< {WireMinSpanFraction:P0})");
+        }
+
+        /// <summary>LanternSystem and Gun are installed on the player by SceneBootstrap; components exist in edit mode.</summary>
+        static void CheckPlayerComponents(List<string> failures)
+        {
+            // A null model field means a player build would fall back to (or crash on) an editor-only AssetDatabase load.
+            foreach (var (owner, field) in SceneBootstrap.FloorSystemModelFields())
+                if (field.GetValue(owner) as GameObject == null)
+                    failures.Add($"{owner.GetType().Name}.{field.Name} on \"{owner.name}\" is null - no model reference in Main.unity (regenerate the scene)");
+
+            var fpc = Object.FindAnyObjectByType<Game.Player.FirstPersonController>();
+            GameObject player = fpc != null ? fpc.gameObject : GameObject.Find("Player");
+            foreach (var name in new[] { "Game.Lantern.LanternSystem", "Game.Weapons.Gun" })
+            {
+                var t = FindTypeByName(name);
+                if (t == null) { WarnOnce(name, $"{name} not present - player component check skipped"); continue; }
+                if (player == null) { failures.Add("no Player in Main.unity"); return; }
+                if (player.GetComponentInChildren(t, true) == null)
+                    failures.Add($"Player has no {t.Name} component (regenerate Main.unity)");
+            }
+        }
+
+        static string N(int v) => v < 0 ? "-" : v.ToString();
 
         static System.Type FindTypeByName(string fullName)
         {
