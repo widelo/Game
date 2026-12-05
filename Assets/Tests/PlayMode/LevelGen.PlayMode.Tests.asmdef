@@ -15,7 +15,8 @@
     "Game.Lantern",
     "Game.Creeper",
     "Game.Weapons",
-    "Game.Items"
+    "Game.Items",
+    "Game.Health"
   ],
   "includePlatforms": [],
   "excludePlatforms": [],

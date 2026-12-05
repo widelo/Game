@@ -4,12 +4,17 @@
 //   Approach : the player is within SightRange (16 m) with a clear line of sight, or within SenseRange (7 m) through
 //              walls. Walks straight at the player at 1.6 m/s. Makes NO sound and emits no noise. Loses interest
 //              LoseInterestSeconds (3 s) after the player was last sensed and goes back to Wander.
-//   Warn     : the player is within WarnRange (2.5 m). Stops, plays the 1.2 s rising hiss (2D, volume 0.9) and
-//              emits NoiseBus noise (20 m) so stalkers come running. Cannot be cancelled. Never entered while the
-//              player's StalkerTarget is Protected (spawn/respawn/hit window): it keeps closing in until that lapses.
-//   Detonate : end of the warning. Deals Damage (40) through StalkerTarget.TakeDamage if the player is within
-//              BlastRadius (3.5 m), so sprinting away during the hiss escapes it. Always: a point-light flash
-//              (intensity 8, range 10, 0.15 s), the boom, a quick scale pop, then the creeper destroys itself.
+//   Warn     : the player is within WarnRange (2.5 m). Plays the 1.2 s rising hiss (2D, volume 0.9), emits NoiseBus
+//              noise (20 m) so stalkers come running, and LUNGES after the player at LungeSpeed (4.2 m/s x
+//              MovementPace.Scale). Cannot be cancelled. Never entered while the player's StalkerTarget is Protected
+//              (spawn/respawn/hit window): it keeps closing in until that lapses.
+//   Detonate : end of the warning. Deals Damage (40) through StalkerTarget.TakeDamage if the player ROOT is within
+//              BlastRadius (4.5 m, horizontal). Escape math (walk 5, sprint 8 m/s): walking away ends the hiss at
+//              about 2.5 + (5 - 4.2) x 1.2 = 3.5 m (hit); sprinting away at 2.5 + (8 - 4.2) x 1.2 = 7.1 m (escaped).
+//              Before the lunge (creeper parked, 3.5 m radius) ANY walking player escaped: 2.5 + 5 x 1.2 = 8.5 m,
+//              which is why real playtests never took damage while the stand-still test passed.
+//              Always: a point-light flash (intensity 8, range 10, 0.15 s), the boom, a quick scale pop, then the
+//              creeper destroys itself. Every detonation logs one "[Creeper] detonate" line for playtest diagnosis.
 //
 // A lethal blast is just TakeDamage: AStarDirector's Defeated handler does the respawn and onPlayerKilled.
 // Distances are horizontal (single-storey floors). The body's green emission pulses faster as detonation nears.
@@ -35,7 +40,10 @@ namespace Game.Creeper
         public const float SenseRange = 7f;
         public const float WarnRange = 2.5f;
         public const float WarnSeconds = 1.2f;
-        public const float BlastRadius = 3.5f;
+        public const float BlastRadius = 4.5f;
+        /// <summary>Agent speed during the hiss (scaled by MovementPace.Scale): under walk speed, well under sprint.</summary>
+        public const float LungeSpeed = 4.2f;
+        const float LungeAcceleration = 40f;
         public const float Damage = 40f;
         public const float WarnNoiseRadius = 20f;
         public const float HissVolume = 0.9f;
@@ -84,7 +92,7 @@ namespace Game.Creeper
         {
             _layout = layout;
             _builder = builder;
-            _player = player;
+            _player = PlayerRoot(player);
             HomeRoom = homeRoom;
             _material = material;
             _agent = GetComponent<NavMeshAgent>();
@@ -127,7 +135,12 @@ namespace Game.Creeper
                     break;
                 case CreeperState.Warn:
                     WarnElapsed += dt;
-                    if (WarnElapsed >= WarnSeconds) Detonate();
+                    if (WarnElapsed >= WarnSeconds) { Detonate(); break; }
+                    if (Time.time >= _nextRepath && _agent != null && _agent.isOnNavMesh && _player != null)
+                    {
+                        _nextRepath = Time.time + RepathInterval * 0.5f;
+                        _agent.SetDestination(_player.position);
+                    }
                     break;
             }
             TickGlow(dist, dt);
@@ -158,10 +171,13 @@ namespace Game.Creeper
             WarnElapsed = 0f;
             if (_agent != null && _agent.isOnNavMesh)
             {
-                _agent.isStopped = true;
-                _agent.ResetPath();
-                _agent.velocity = Vector3.zero;
+                // Lunge, do not park: a parked creeper is escaped by simply walking (see the header).
+                _agent.speed = LungeSpeed * MovementPace.Scale;
+                _agent.acceleration = LungeAcceleration;
+                _agent.isStopped = false;
+                if (_player != null) _agent.SetDestination(_player.position);
             }
+            _nextRepath = Time.time + RepathInterval * 0.5f;
             if (_voice != null) { _voice.clip = CreeperAudio.Hiss(); _voice.Play(); }
             NoiseBus.Emit(transform.position, WarnNoiseRadius, transform);
         }
@@ -169,13 +185,24 @@ namespace Game.Creeper
         void Detonate()
         {
             State = CreeperState.Detonate;
+            if (_player == null) FindPlayer();
+            // Resolved now, not trusted from earlier: AStarDirector destroys/re-adds its own StalkerTarget on disable.
+            _target = null;
+            StalkerTarget target = Target(addIfMissing: true);
             PlayerDistanceAtBlast = PlayerDistance();
-            PlayerProtectedAtBlast = PlayerProtected();
-            if (_player != null && PlayerDistanceAtBlast <= BlastRadius)
-            {
-                StalkerTarget target = Target();
-                if (target != null) HitPlayer = target.TakeDamage(Damage);
-            }
+            PlayerProtectedAtBlast = target != null && target.Protected;
+            float healthBefore = target != null ? target.Health : float.NaN;
+            bool inRadius = _player != null && PlayerDistanceAtBlast <= BlastRadius;
+            if (inRadius && target != null) HitPlayer = target.TakeDamage(Damage);
+            string why = HitPlayer ? "hit"
+                       : _player == null ? "no player"
+                       : !inRadius ? "out of radius"
+                       : target == null ? "no StalkerTarget"
+                       : PlayerProtectedAtBlast ? "protected (spawn grace or 1 s post-hit invulnerability)"
+                       : !target.Alive ? "player already dead" : "TakeDamage refused";
+            UnityEngine.Debug.Log($"[Creeper] detonate {name}: dist={PlayerDistanceAtBlast:F2}/{BlastRadius} protected={PlayerProtectedAtBlast} " +
+                                  $"target={(target != null ? "found" : "none")} damage={(HitPlayer ? Damage : 0f)} " +
+                                  $"health {healthBefore:F0}->{(target != null ? target.Health : float.NaN):F0} ({why})", this);
             SpawnBlast();
             if (_agent != null) _agent.enabled = false;
             foreach (var c in GetComponents<Collider>()) c.enabled = false;
@@ -273,12 +300,21 @@ namespace Game.Creeper
             return t != null && t.Protected;
         }
 
-        StalkerTarget Target()
+        /// <summary>The player's StalkerTarget (Unity-null aware, so a destroyed one is looked up again). With
+        /// <paramref name="addIfMissing"/>, a player without one gets one so the blast always lands.</summary>
+        StalkerTarget Target(bool addIfMissing = false)
         {
             if (_target == null && _player != null)
             {
                 _target = _player.GetComponent<StalkerTarget>();
                 if (_target == null) _target = _player.GetComponentInParent<StalkerTarget>();
+                if (_target == null) _target = _player.GetComponentInChildren<StalkerTarget>();
+                if (_target == null) _target = FindAnyObjectByType<StalkerTarget>();
+                if (_target == null && addIfMissing)
+                {
+                    UnityEngine.Debug.LogWarning("[Creeper] player had no StalkerTarget; added one so the blast lands.", this);
+                    _target = _player.gameObject.AddComponent<StalkerTarget>();
+                }
             }
             return _target;
         }
@@ -287,6 +323,15 @@ namespace Game.Creeper
         {
             var fpc = FindAnyObjectByType<FirstPersonController>();
             if (fpc != null) _player = fpc.transform;
+        }
+
+        /// <summary>The FirstPersonController root (CharacterController centre) for whatever transform was handed in,
+        /// so a camera pivot or child never skews the distance.</summary>
+        static Transform PlayerRoot(Transform t)
+        {
+            if (t == null) return null;
+            var fpc = t.GetComponentInParent<FirstPersonController>();
+            return fpc != null ? fpc.transform : t;
         }
 
         // ---------------------------------------------------------------- visuals

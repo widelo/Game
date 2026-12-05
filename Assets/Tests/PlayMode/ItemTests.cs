@@ -1,5 +1,6 @@
-// Play-mode tests of the per-floor items: medkit and trip wire counts follow the floor-1 difficulty row, a medkit
-// heals 50 (and is left alone at full health), and walking through a trip wire fires it and raises NoiseBus.Heard.
+// Play-mode tests of the per-floor items: medkit and trip wire counts follow the floor-1 difficulty row, one
+// revolver is placed, a medkit is picked up into the right hand and heals 50 on Hands.Use() (and stays in the hand
+// at full health), and walking through a trip wire fires it and raises NoiseBus.Heard.
 // The player is moved by TELEPORTING (no input from a test); the enemies are switched off first so a catch cannot
 // move the player mid-test.
 //
@@ -54,6 +55,7 @@ namespace LevelGen.Tests.PlayMode
             var wires = Object.FindObjectsByType<TripWire>(FindObjectsSortMode.None).Where(w => !w.IsTripped).ToArray();
             Assert.AreEqual(row.medkits, medkits.Length, "medkits on floor 1");
             Assert.AreEqual(row.tripwires, wires.Length, "trip wires on floor 1");
+            Assert.AreEqual(spawner.revolvers, spawner.Revolvers.Count, "revolvers on floor 1");
 
             var fpc = Object.FindAnyObjectByType<Game.Player.FirstPersonController>();
             Assert.IsNotNull(fpc, "no FirstPersonController");
@@ -66,8 +68,11 @@ namespace LevelGen.Tests.PlayMode
             if (target == null) target = player.gameObject.AddComponent<StalkerTarget>();
             yield return null;
             Assert.IsTrue(target != null, "no StalkerTarget on the player root");
+            Hands hands = player.GetComponent<Hands>();
+            Assert.IsNotNull(hands, "no Hands on the player");
+            Assert.IsNull(hands.Held, "the right hand should start empty");
 
-            // ---- medkit heals 50 ----
+            // ---- medkit: picked up into the hand, Use() heals 50 ----
             if (medkits.Length > 0)
             {
                 float until = Time.time + 5f;
@@ -77,20 +82,26 @@ namespace LevelGen.Tests.PlayMode
                 MedkitPickup kit = medkits[0];
                 Vector3 k = kit.transform.position;
                 Teleport(player, k + Vector3.up * 0.1f);
-                float t0 = Time.time;
-                while (target.Health <= before && Time.time - t0 < 2f) yield return null;
+                for (int i = 0; i < 10 && !ReferenceEquals(hands.Held, kit); i++) yield return null;
+                Assert.AreSame(kit, hands.Held, "standing on a medkit did not put it in the right hand");
+                Assert.AreEqual(before, target.Health, 0.01f, "the medkit healed on contact (it should wait for Use)");
+                Assert.IsTrue(hands.Use(), "Use() on the medkit did nothing");
                 Assert.AreEqual(Mathf.Min(target.maxHealth, before + 50f), target.Health, 0.01f, "health after the medkit");
                 Assert.IsTrue(kit == null || kit.Consumed, "medkit was not consumed");
+                Assert.IsNull(hands.Held, "the hand should be empty after the medkit is used");
 
-                // At full health a medkit is left where it is.
+                // At full health a medkit stays in the hand.
                 if (medkits.Length > 1)
                 {
                     target.ResetHealth(0f);
                     MedkitPickup spare = medkits[1];
                     Vector3 s = spare.transform.position;
                     Teleport(player, s + Vector3.up * 0.1f);
-                    yield return new WaitForSeconds(0.3f);
-                    Assert.IsTrue(spare != null && !spare.Consumed, "a medkit was used at full health");
+                    for (int i = 0; i < 10 && !ReferenceEquals(hands.Held, spare); i++) yield return null;
+                    Assert.AreSame(spare, hands.Held, "standing on the second medkit did not equip it");
+                    Assert.IsFalse(hands.Use(), "a medkit was used at full health");
+                    Assert.IsTrue(spare != null && !spare.Consumed && ReferenceEquals(hands.Held, spare),
+                                  "a medkit at full health should stay in the hand");
                 }
             }
 

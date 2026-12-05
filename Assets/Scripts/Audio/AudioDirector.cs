@@ -115,6 +115,10 @@ namespace Game.Audio
 
         void Awake()
         {
+
+            // Headless runs (tests, verify, builds) must be silent: a batch-mode Unity still owns the audio device.
+
+            if (Application.isBatchMode) AudioListener.volume = 0f;
             if (Instance != null && Instance != this) { Destroy(this); return; }
             Instance = this;
 

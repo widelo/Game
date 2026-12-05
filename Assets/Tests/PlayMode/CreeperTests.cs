@@ -3,6 +3,10 @@
 // through the player's StalkerTarget (a lethal blast goes through AStarDirector's normal respawn).
 //
 // Every stalker boss is disabled so no real strike lands mid-test.
+//
+// Two flows: the original one teleports the player 2 m from a creeper and stands still; the real-play one puts the
+// player 6 m away with a clear line, lets the creeper WALK up, and once it hisses walks the player away at walk
+// speed (what a real player does on hearing the hiss). Before the lunge fix the second flow never took damage.
 // Namespace deliberately does not start with "Game." (see LevelPlayModeTests: Game.Debug shadows Debug).
 using System.Collections;
 using CS462.StalkerAI;
@@ -27,9 +31,21 @@ namespace LevelGen.Tests.PlayMode
         const float DetonateTimeoutSeconds = 3f;
         const float TeleportDistance = 2f;
         const float ArmedTimeoutSeconds = 10f;
+        const float WalkUpDistance = 6f;
+        const float WalkUpTimeoutSeconds = 15f;
 
-        [UnityTest]
-        public IEnumerator Creepers_SpawnPerFloorRow_AndDetonateNextToThePlayer()
+        sealed class Setup
+        {
+            public LevelBuilder Builder;
+            public CreeperSpawner Spawner;
+            public FirstPersonController Player;
+            public StalkerTarget Target;
+            public int Expected;
+        }
+
+        /// <summary>Loads Main, waits for the run, the stalkers and the creepers, disables the stalkers and checks
+        /// the spawn rules. Leaves the player unprotected.</summary>
+        static IEnumerator LoadAndSettle(Setup setup)
         {
             LogAssert.ignoreFailingMessages = false;
             SceneManager.LoadScene("Main", LoadSceneMode.Single);
@@ -91,6 +107,9 @@ namespace LevelGen.Tests.PlayMode
                 Assert.LessOrEqual(Mathf.Abs(p.x - centre.x), (float)room.HalfX + 0.5f, $"{c.name} is outside its room");
                 Assert.LessOrEqual(Mathf.Abs(p.z - centre.z), (float)room.HalfZ + 0.5f, $"{c.name} is outside its room");
             }
+            setup.Builder = builder;
+            setup.Spawner = spawner;
+            setup.Expected = expected;
             if (expected == 0) yield break;
 
             var fpc = Object.FindAnyObjectByType<FirstPersonController>();
@@ -100,6 +119,20 @@ namespace LevelGen.Tests.PlayMode
             deadline = Time.realtimeSinceStartup + 10f;
             while (Time.realtimeSinceStartup < deadline && target.Protected) yield return null;
             Assert.IsFalse(target.Protected, "player still under spawn protection");
+            setup.Player = fpc;
+            setup.Target = target;
+        }
+
+        [UnityTest]
+        public IEnumerator Creepers_SpawnPerFloorRow_AndDetonateNextToThePlayer()
+        {
+            var setup = new Setup();
+            yield return LoadAndSettle(setup);
+            if (setup.Expected == 0) yield break;
+            LevelBuilder builder = setup.Builder;
+            CreeperSpawner spawner = setup.Spawner;
+            FirstPersonController fpc = setup.Player;
+            StalkerTarget target = setup.Target;
 
             Creeper creeper = spawner.Creepers[0];
             Assert.IsTrue(TryPointNear(creeper.transform.position, TeleportDistance, out Vector3 stand),
@@ -153,6 +186,90 @@ namespace LevelGen.Tests.PlayMode
                 Assert.AreEqual(before - Creeper.Damage, target.Health, 1e-3f, "the blast should deal 40 damage");
             else
                 Assert.AreEqual(target.maxHealth, target.Health, 1e-3f, "a lethal blast should respawn the player at full health");
+        }
+
+        [UnityTest]
+        public IEnumerator Creeper_WalksUpToThePlayer_AndTheBlastLandsOnAPlayerWalkingAway()
+        {
+            var setup = new Setup();
+            yield return LoadAndSettle(setup);
+            if (setup.Expected == 0) yield break;
+            FirstPersonController fpc = setup.Player;
+            StalkerTarget target = setup.Target;
+            Creeper creeper = setup.Spawner.Creepers[0];
+
+            Assert.IsTrue(TryWalkUpPoint(creeper.transform.position, out Vector3 stand, out Vector3 away),
+                          "no open NavMesh point ~6 m from the creeper with a clear straight line");
+            float before = target.Health;
+            bool detonated = false, hitPlayer = false, protectedAtBlast = false;
+            float blastDistance = -1f;
+            creeper.Detonated += c =>
+            {
+                detonated = true;
+                hitPlayer = c.HitPlayer;
+                protectedAtBlast = c.PlayerProtectedAtBlast;
+                blastDistance = c.PlayerDistanceAtBlast;
+            };
+            Teleport(fpc.transform, stand);
+            var cc = fpc.GetComponent<CharacterController>();
+            float walk = fpc.walkSpeed * MovementPace.Scale;
+
+            var timeline = new System.Text.StringBuilder();
+            float start = Time.time, nextSample = 0f;
+            bool sawApproach = false;
+            while (creeper != null && Time.time - start < WalkUpTimeoutSeconds)
+            {
+                float t = Time.time - start;
+                CreeperState state = creeper.State;
+                if (state == CreeperState.Approach) sawApproach = true;
+                // A real player hears the 2D hiss and walks off (not a sprint): the blast must still land.
+                if (state == CreeperState.Warn && cc != null && cc.enabled)
+                    cc.Move((away * walk + Vector3.down * 2f) * Time.deltaTime);
+                if (t >= nextSample)
+                {
+                    nextSample += 0.5f;
+                    timeline.Append($"\n  +{t:F1}s protected={target.Protected} state={state} health={target.Health} " +
+                                    $"dist={Flat(fpc.transform.position - creeper.transform.position):F2}");
+                }
+                yield return null;
+            }
+            string log = timeline.ToString();
+            Assert.IsTrue(sawApproach, "the creeper never noticed the player 6 m away" + log);
+            Assert.IsTrue(detonated, "the creeper never detonated within 15 s" + log);
+            Assert.IsFalse(protectedAtBlast, "the player was protected at the blast" + log);
+            Assert.LessOrEqual(blastDistance, Creeper.BlastRadius, $"a walking player outran the blast ({blastDistance:F2} m)" + log);
+            Assert.IsTrue(hitPlayer, "TakeDamage refused the blast" + log);
+            if (before > Creeper.Damage)
+                Assert.AreEqual(before - Creeper.Damage, target.Health, 1e-3f, "the blast should deal 40 damage" + log);
+            else
+                Assert.AreEqual(target.maxHealth, target.Health, 1e-3f, "a lethal blast should respawn the player at full health");
+        }
+
+        /// <summary>A NavMesh point ~6 m from <paramref name="from"/> with a clear straight NavMesh line to it, preferring
+        /// one with 4 m of open floor further away (so the walk-off is real). <paramref name="away"/>: flat unit vector.</summary>
+        static bool TryWalkUpPoint(Vector3 from, out Vector3 point, out Vector3 away)
+        {
+            Vector3 fallback = from, fallbackAway = Vector3.forward;
+            bool haveFallback = false;
+            foreach (float distance in new[] { WalkUpDistance, 5.5f, 5f })
+            for (int i = 0; i < 24; i++)
+            {
+                float a = i * Mathf.PI * 2f / 24f;
+                var dir = new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a));
+                if (!NavMesh.SamplePosition(from + dir * distance, out NavMeshHit hit, 0.4f, NavMesh.AllAreas)) continue;
+                if (NavMesh.Raycast(from, hit.position, out _, NavMesh.AllAreas)) continue; // blocked
+                Vector3 flat = hit.position - from; flat.y = 0f;
+                if (flat.magnitude < Creeper.SenseRange - 2.5f || flat.magnitude > Creeper.SenseRange - 0.5f) continue;
+                Vector3 dirAway = flat.normalized;
+                if (!NavMesh.Raycast(hit.position, hit.position + dirAway * 4f, out _, NavMesh.AllAreas))
+                {
+                    point = hit.position; away = dirAway;
+                    return true;
+                }
+                if (!haveFallback) { fallback = hit.position; fallbackAway = dirAway; haveFallback = true; }
+            }
+            point = fallback; away = fallbackAway;
+            return haveFallback;
         }
 
         static bool TryPointNear(Vector3 from, float distance, out Vector3 point)

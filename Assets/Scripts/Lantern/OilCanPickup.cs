@@ -1,6 +1,8 @@
 // One oil can: lantern.obj fitted to 0.4 m, standing on the floor with a slow bob and a small warm light.
-// Collection is a horizontal DISTANCE check against the player (1.2 m, same rule as KeyPickup), not physics:
-// it adds LanternSystem.oilPerCan (60 s, clamped to MaxOil), plays the synthesized glug and destroys itself.
+// It is NOT collected on contact any more: it is a right-hand item. Game.Items (which this assembly cannot
+// reference) hears Created and adds an OilCanItem (EquippablePickup) to every can, so Hands picks it up with the
+// key distance rule and right mouse calls Collect(): + LanternSystem.oilPerCan (60 s, clamped to MaxOil), the
+// synthesized glug, and the can is gone. The equippable disables this component while the can is in the hand.
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -16,6 +18,9 @@ namespace Game.Lantern
         public LanternSystem lantern;
         public bool Collected { get; private set; }
 
+        /// <summary>Raised for every new can, after it is built (Game.Items makes it an equippable here).</summary>
+        public static event System.Action<OilCanPickup> Created;
+
         Transform _visual;
         Material _mat;
         float _phase;
@@ -28,6 +33,7 @@ namespace Game.Lantern
             var can = go.AddComponent<OilCanPickup>();
             can.lantern = owner;
             can.Build();
+            Created?.Invoke(can);
             return can;
         }
 
@@ -86,16 +92,9 @@ namespace Game.Lantern
                 _visual.localPosition = new Vector3(0f, FloatHeight + ModelHeight * 0.5f + Mathf.Sin(t) * BobAmplitude, 0f);
                 _visual.localRotation = Quaternion.Euler(0f, Time.time * 20f + _phase * 57.3f, 0f);
             }
-            if (lantern == null) return;
-
-            // Player root sits at the feet; compare horizontally with a generous vertical band (as KeyPickup).
-            Vector3 d = lantern.transform.position - transform.position;
-            float dy = Mathf.Abs(d.y);
-            d.y = 0f;
-            float r = lantern.canPickupRadius;
-            if (d.sqrMagnitude <= r * r && dy <= 2.5f) Collect();
         }
 
+        /// <summary>Pours the can into the lantern (+oilPerCan) and destroys it. Called on Use from the hand.</summary>
         public void Collect()
         {
             if (Collected) return;

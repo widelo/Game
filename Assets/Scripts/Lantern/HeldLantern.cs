@@ -17,7 +17,7 @@ namespace Game.Lantern
     [DisallowMultipleComponent]
     public sealed class HeldLantern : MonoBehaviour
     {
-        public static readonly Vector3 RestPosition = new Vector3(0.32f, -0.28f, 0.45f);
+        public static readonly Vector3 RestPosition = new Vector3(-0.32f, -0.28f, 0.45f);
         public const float ModelHeight = 0.35f;
         public static readonly Color LightColour = new Color(1.0f, 0.75f, 0.45f);
 

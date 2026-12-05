@@ -1,31 +1,38 @@
-// The stall weapon (GDD: weapons never kill, they stall). Lives on the player root.
+// The stall weapon's MECHANISM (GDD: weapons never kill, they stall). Lives on the player root, but the player
+// starts every run UNARMED: the revolver itself is a floor item (Game.Items.RevolverPickup, placed by ItemSpawner)
+// that Hands puts in the right hand. This component is that pickup's IFirearm:
 //
-//  * RIGHT mouse button fires (only while the cursor is locked and the overhead debug view is off); 0.6 s cooldown.
-//  * 6 rounds per floor: refilled whenever LevelBuilder.OnLevelBuilt fires (each new floor, each restart).
+//  * Drawn: while a RevolverPickup is in the right hand the HeldGun shows there; otherwise it is hidden.
+//  * RIGHT mouse is read by Hands (cursor locked, run not over, overhead debug view off via Hands.inputGate) and
+//    lands in Fire(RevolverPickup); 0.6 s cooldown.
+//  * Rounds live on the pickup (6 when spawned). A held gun keeps its rounds across floors; a dropped gun keeps
+//    them on the floor; each new floor places a fresh 6-round revolver. Nothing refills on OnLevelBuilt any more.
 //  * Hitscan from the camera, 40 m. A hit on anything under a StalkerBoss staggers it for 3 s and leaves a
 //    dark splash; a hit on the placeholder EnemyAgent stops its NavMeshAgent for the same time.
 //  * Every shot: muzzle flash (point light 6/6 m for 60 ms + an unlit quad), a 2D synthesized gunshot at 0.9,
 //    recoil on the held model, and NoiseBus.Emit(player, 40 m) so every stalker in range comes to look.
-//  * Empty: a dry click and an "EMPTY" flash on the AmmoHud.
+//  * Empty: a dry click and an "EMPTY" flash on the AmmoHud. Unarmed: Fire() does nothing.
 //  * The player is frail: RecoilSlow is a movement multiplier (< 1 for 0.2 s after each shot) that the
 //    controller can read. Nothing reads it yet; MovementPace is deliberately left alone (it is shared).
 //
 // Bootstrap: like MonsterAnimatorInstaller, a WeaponInstaller is created in each single-mode loaded scene at
 // play time and installs onto the FirstPersonController it finds. Set AutoInstall = false to opt out.
+// Install also installs Game.Items.Hands at play time (idempotent; ItemSpawner does the same).
 using System.Collections;
 using CS462.StalkerAI;
 using Game.Enemy;
+using Game.Items;
 using Game.Player;
-using LevelGen.Unity;
 using UnityEngine;
 
 namespace Game.Weapons
 {
     [DisallowMultipleComponent]
-    public sealed class Gun : MonoBehaviour
+    public sealed class Gun : MonoBehaviour, IFirearm
     {
-        public const string DisplayName = "REVOLVER";
-        public const int AmmoPerFloor = 6;
+        public const string DisplayName = RevolverPickup.Name;
+        /// <summary>Rounds in a freshly spawned revolver.</summary>
+        public const int AmmoPerFloor = RevolverPickup.Capacity;
         public const float Range = 40f;
         public const float NoiseRadius = 40f;
         public const float StaggerSeconds = 3.0f;
@@ -47,13 +54,20 @@ namespace Game.Weapons
         AudioSource _audio;
         Light _flashLight;
         GameObject _flashQuad;
-        LevelBuilder _builder;
+        Hands _hands;
+        RevolverPickup _drawn;
         Game.Debug.OverheadDebugView _overhead;
         float _nextFireTime, _slowUntil, _flashUntil;
         bool _built;
 
-        public int Ammo { get; private set; } = AmmoPerFloor;
+        /// <summary>Rounds in the revolver in the right hand; 0 when unarmed.</summary>
+        public int Ammo => _drawn != null ? _drawn.Ammo : 0;
         public int MaxAmmo => AmmoPerFloor;
+        /// <summary>True while a revolver is in the right hand.</summary>
+        public bool Armed => _drawn != null;
+        /// <summary>The revolver in the right hand, or null.</summary>
+        public RevolverPickup Drawn => _drawn;
+        public Hands Hands => _hands;
         /// <summary>Time.time of the last dry fire (empty click), for the HUD flash.</summary>
         public float LastDryFireTime { get; private set; } = float.NegativeInfinity;
         public int DryFireCount { get; private set; }
@@ -61,6 +75,7 @@ namespace Game.Weapons
         /// <summary>The collider the last shot hit (null on a miss), and the boss it staggered (if any).</summary>
         public Collider LastHit { get; private set; }
         public StalkerBoss LastStaggered { get; private set; }
+        /// <summary>The first-person gun model (built once; active only while armed).</summary>
         public HeldGun Held => _held;
 
         /// <summary>Movement multiplier for the frail player: recoilSlowFactor for 0.2 s after a shot, else 1.</summary>
@@ -73,7 +88,7 @@ namespace Game.Weapons
             if (player == null) return null;
             var gun = player.GetComponent<Gun>();
             if (gun == null) gun = player.AddComponent<Gun>();
-            if (Application.isPlaying) gun.Build();
+            if (Application.isPlaying) { Hands.Install(player); gun.Build(); }
             return gun;
         }
 
@@ -100,7 +115,14 @@ namespace Game.Weapons
                 BuildFlash();
             }
             if (GetComponent<AmmoHud>() == null) gameObject.AddComponent<AmmoHud>();
-            HookBuilder();
+
+            _hands = Hands.Install(gameObject);
+            _hands.inputGate = () =>
+            {
+                if (_overhead == null) _overhead = FindAnyObjectByType<Game.Debug.OverheadDebugView>();
+                return _overhead == null || !_overhead.IsActive;
+            };
+            SetDrawn(_hands.Held as RevolverPickup); // a revolver picked up before this built
         }
 
         void BuildFlash()
@@ -123,35 +145,21 @@ namespace Game.Weapons
             _flashQuad.SetActive(false);
         }
 
-        void HookBuilder()
+        /// <summary>Refills the drawn revolver to a full cylinder (dev / tests; floors no longer refill).</summary>
+        public void Refill() { if (_drawn != null) _drawn.Ammo = AmmoPerFloor; }
+
+        /// <summary>IFirearm: the revolver now in the right hand (null = holstered). Shows / hides the HeldGun.</summary>
+        public void SetDrawn(RevolverPickup revolver)
         {
-            if (_builder != null) return;
-            _builder = RunDirector_Builder();
-            if (_builder != null) _builder.OnLevelBuilt += OnLevelBuilt;
+            _drawn = revolver;
+            if (_held != null) _held.gameObject.SetActive(revolver != null);
+            if (revolver == null && _flashLight != null) { _flashLight.enabled = false; _flashQuad.SetActive(false); }
         }
-
-        static LevelBuilder RunDirector_Builder()
-        {
-            var run = Game.Run.RunDirector.Instance;
-            if (run != null && run.Builder != null) return run.Builder;
-            return FindAnyObjectByType<LevelBuilder>();
-        }
-
-        void OnDestroy() { if (_builder != null) _builder.OnLevelBuilt -= OnLevelBuilt; }
-
-        void OnLevelBuilt(LevelGen.Core.LevelLayout layout) => Refill();
-
-        /// <summary>Back to a full cylinder (new floor).</summary>
-        public void Refill() => Ammo = AmmoPerFloor;
 
         void Update()
         {
-            if (_builder == null) HookBuilder();
-            if (_overhead == null) _overhead = FindAnyObjectByType<Game.Debug.OverheadDebugView>();
-            bool overhead = _overhead != null && _overhead.IsActive;
-
-            if (!overhead && Cursor.lockState == CursorLockMode.Locked && Input.GetMouseButtonDown(1))
-                Fire();
+            if (_drawn == null && _held != null && _held.gameObject.activeSelf) _held.gameObject.SetActive(false);
+            if (_drawn != null && _drawn.Holder == null) SetDrawn(null); // consumed / destroyed under us
 
             if (_flashLight != null && _flashLight.enabled && Time.time >= _flashUntil)
             {
@@ -161,16 +169,25 @@ namespace Game.Weapons
         }
 
         /// <summary>
-        /// Pulls the trigger. Returns true when a round was fired; false when cooling down or empty (an empty
-        /// chamber clicks and flashes EMPTY). Public so tests and other systems can fire without input.
+        /// Pulls the trigger of the revolver in the right hand. Returns true when a round was fired; false when
+        /// unarmed, cooling down or empty (an empty chamber clicks and flashes EMPTY). Public so tests and other
+        /// systems can fire without input; the right mouse goes through Hands.Use().
         /// </summary>
         public bool Fire()
         {
             Build();
+            return _drawn != null && Fire(_drawn);
+        }
+
+        /// <summary>IFirearm: fires with <paramref name="revolver"/>'s rounds.</summary>
+        public bool Fire(RevolverPickup revolver)
+        {
+            Build();
+            if (revolver == null) return false;
             if (Time.time < _nextFireTime) return false;
             _nextFireTime = Time.time + cooldown;
 
-            if (Ammo <= 0)
+            if (revolver.Ammo <= 0)
             {
                 DryFireCount++;
                 LastDryFireTime = Time.time;
@@ -178,7 +195,7 @@ namespace Game.Weapons
                 return false;
             }
 
-            Ammo--;
+            revolver.Ammo--;
             ShotsFired++;
             _slowUntil = Time.time + recoilSlowSeconds;
             if (_audio != null) _audio.PlayOneShot(WeaponClips.Gunshot(), shotVolume);

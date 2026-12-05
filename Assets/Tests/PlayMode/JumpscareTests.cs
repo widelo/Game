@@ -77,6 +77,7 @@ namespace LevelGen.Tests.PlayMode
             target.ResetHealth(0f);
             float hitAt = Time.unscaledTime;
             Assert.IsTrue(target.TakeDamage(1f), "TakeDamage(1) was refused (target protected or dead)");
+            FireStalkerStrike(); // the scare keys off the stalker's strike event, not the generic hit
             Assert.IsTrue(target.Alive, "a 1 point hit should not be lethal");
 
             for (int frame = 0; frame < 2 && !(overlay.IsShowing && overlay.ScreamSource.isPlaying); frame++) yield return null;
@@ -106,6 +107,7 @@ namespace LevelGen.Tests.PlayMode
             target.ResetHealth(0f);
             float hitAt = Time.unscaledTime;
             Assert.IsTrue(target.TakeDamage(target.maxHealth * 10f), "the lethal TakeDamage was refused (target protected or dead)");
+            FireStalkerStrike();
 
             // onHit fires before AStarDirector.OnDefeated respawns the player and refills health, all inside TakeDamage.
             Assert.IsTrue(overlay.IsShowing, "the lethal hit did not show the jumpscare");
@@ -121,5 +123,13 @@ namespace LevelGen.Tests.PlayMode
             yield return new WaitForSecondsRealtime(ClearedAfterSeconds);
             Assert.IsFalse(overlay.IsShowing, $"the jumpscare was still showing {ClearedAfterSeconds} s after the lethal hit");
         }
+        /// <summary>Simulates the stalker landing its strike: the event JumpscareOverlay listens to.</summary>
+        static void FireStalkerStrike()
+        {
+            var bosses = Object.FindObjectsByType<StalkerBoss>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            if (bosses.Length == 0) Assert.Inconclusive("no StalkerBoss in the scene to strike with");
+            bosses[0].onAttackHit.Invoke();
+        }
+
     }
 }

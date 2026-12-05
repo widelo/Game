@@ -1,4 +1,4 @@
-// Per-floor items: medkits (heal) and trip wires (loud noise). On every LevelBuilder.OnLevelBuilt this destroys
+// Per-floor items: medkits (heal), revolvers (stall) and trip wires (loud noise). On every LevelBuilder.OnLevelBuilt this destroys
 // the previous floor's items and places the counts from the profile's difficulty row for builder.DifficultyFloor
 // (FloorDifficulty.medkits / .tripwires; Game.Run.RunDirector sets the floor before each build).
 //
@@ -7,6 +7,11 @@
 //    spawn and the pick is random among the farther ones (the farthest max(2 x count, 60 %) of the candidates),
 //    seeded from the layout seed so a floor always gets the same rooms. Each stands MedkitOffset (0.5 m) off the
 //    room centre, diagonally, so it never overlaps a key stand (room centre) or an oil can; grounded on the floor.
+//  * Revolvers: `revolvers` per floor (serialized, default 1; not on the difficulty row), each a fresh 6-round
+//    RevolverPickup in a non-spawn room at least RevolverMinHops corridors (BFS) from the spawn, preferring rooms
+//    without a medkit; RevolverOffset off the room centre on the other diagonal from the medkit.
+//  * Medkits and revolvers are right-hand items (EquippablePickup): Hands, on the player, picks them up and the
+//    right mouse uses them. Install / Start also put Hands on the player.
 //  * Trip wires: distinct corridors that do not touch the spawn room (the spawn has one door, so this keeps the
 //    first corridor clear) and are at least MinCorridorLength long. The wire spans the corridor at its midpoint,
 //    perpendicular to the run, Width wide.
@@ -29,6 +34,10 @@ namespace Game.Items
         public const string ObjectName = "Items";
         public const string MedkitModelPath = "Assets/Models/Medkit.obj";
         public const string WireModelPath = "Assets/Models/WiretrapandWire.obj";
+        public const string RevolverModelPath = "Assets/Models/SciFiGunLight.FBX";
+        public const int DefaultRevolvers = 1;
+        public const int RevolverMinHops = 2;
+        public const float RevolverOffset = 0.6f;
         public const float MedkitSize = 0.35f;
         public const float MedkitOffset = 0.5f;
         public const float MinCorridorLength = 4f;
@@ -44,12 +53,17 @@ namespace Game.Items
         public GameObject medkitModel;
         [Tooltip("Trip wire model (Assets/Models/WiretrapandWire.obj). Empty = a primitive wire.")]
         public GameObject wireModel;
+        [Tooltip("Revolver model (Assets/Models/SciFiGunLight.FBX). Empty = a primitive gun.")]
+        public GameObject revolverModel;
+        [Tooltip("Revolver pickups per floor (each a fresh 6-round gun).")]
+        [Min(0)] public int revolvers = DefaultRevolvers;
         public float healAmount = 50f;
         public float pickupRadius = 1.2f;
         public float tripNoiseRadius = 28f;
 
         public IReadOnlyList<MedkitPickup> Medkits => _medkits;
         public IReadOnlyList<TripWire> TripWires => _wires;
+        public IReadOnlyList<RevolverPickup> Revolvers => _revolvers;
         public int MedkitsRequested { get; private set; }
         public int TripwiresRequested { get; private set; }
         /// <summary>Time.time of the last heal / trip (HUD flashes); -infinity if never.</summary>
@@ -59,6 +73,7 @@ namespace Game.Items
 
         readonly List<MedkitPickup> _medkits = new List<MedkitPickup>();
         readonly List<TripWire> _wires = new List<TripWire>();
+        readonly List<RevolverPickup> _revolvers = new List<RevolverPickup>();
         GameObject _root;
         bool _subscribed;
         AudioSource _ui;
@@ -79,8 +94,10 @@ namespace Game.Items
 #if UNITY_EDITOR
             if (s.medkitModel == null) s.medkitModel = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(MedkitModelPath);
             if (s.wireModel == null) s.wireModel = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(WireModelPath);
+            if (s.revolverModel == null) s.revolverModel = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(RevolverModelPath);
 #endif
             s.Subscribe();
+            s.InstallHands();
             return s;
         }
 
@@ -106,6 +123,7 @@ namespace Game.Items
         {
             Subscribe();
             if (GetComponent<ItemHud>() == null) gameObject.AddComponent<ItemHud>().spawner = this;
+            InstallHands();
             if (builder != null && builder.CurrentLayout != null && _root == null) Spawn(builder.CurrentLayout);
         }
 
@@ -131,6 +149,14 @@ namespace Game.Items
         }
 
         void HandleLevelBuilt(LevelLayout layout) { Spawn(layout); }
+
+        /// <summary>Puts Hands on the player at play time (idempotent; Gun.Install does the same).</summary>
+        void InstallHands()
+        {
+            if (!Application.isPlaying) return;
+            Transform p = ResolvePlayer();
+            if (p != null) Hands.Install(p.gameObject);
+        }
 
         public Transform ResolvePlayer()
         {
@@ -169,10 +195,82 @@ namespace Game.Items
             _root.transform.SetParent(transform, false);
             var rng = new System.Random(unchecked(layout.Seed * 31 + 4621));
 
-            foreach (int roomId in PickMedkitRooms(layout, MedkitsRequested, rng))
+            var medkitRooms = PickMedkitRooms(layout, MedkitsRequested, rng);
+            foreach (int roomId in medkitRooms)
                 SpawnMedkit(roomId);
             foreach (Corridor c in PickCorridors(layout, TripwiresRequested, rng))
                 SpawnTripWire(c);
+
+            // Own stream, so medkit / wire placement is unchanged by the revolvers.
+            RevolversRequested = Mathf.Max(0, revolvers);
+            var gunRng = new System.Random(unchecked(layout.Seed * 31 + 9001));
+            foreach (int roomId in PickRevolverRooms(layout, RevolversRequested, gunRng, medkitRooms))
+                SpawnRevolver(roomId);
+        }
+
+        public int RevolversRequested { get; private set; }
+
+        /// <summary>Hop count from the spawn room through the corridor graph; -1 for unreachable rooms.</summary>
+        public static Dictionary<int, int> HopsFromSpawn(LevelLayout layout)
+        {
+            var hops = new Dictionary<int, int>();
+            Room spawn = layout?.SpawnRoom;
+            if (spawn == null) return hops;
+            var adj = new Dictionary<int, List<int>>();
+            foreach (Corridor c in layout.Corridors)
+            {
+                if (!adj.TryGetValue(c.RoomA, out var a)) adj[c.RoomA] = a = new List<int>();
+                if (!adj.TryGetValue(c.RoomB, out var b)) adj[c.RoomB] = b = new List<int>();
+                a.Add(c.RoomB);
+                b.Add(c.RoomA);
+            }
+            var queue = new Queue<int>();
+            hops[spawn.Id] = 0;
+            queue.Enqueue(spawn.Id);
+            while (queue.Count > 0)
+            {
+                int id = queue.Dequeue();
+                if (!adj.TryGetValue(id, out var next)) continue;
+                foreach (int n in next)
+                    if (!hops.ContainsKey(n)) { hops[n] = hops[id] + 1; queue.Enqueue(n); }
+            }
+            return hops;
+        }
+
+        /// <summary>
+        /// Distinct non-spawn rooms at least RevolverMinHops from the spawn, rooms without a medkit first, then
+        /// any farther room (a tiny layout tops up from the deepest rooms it has).
+        /// </summary>
+        public static List<int> PickRevolverRooms(LevelLayout layout, int count, System.Random rng, ICollection<int> avoid = null)
+        {
+            var picked = new List<int>();
+            if (count <= 0 || layout == null) return picked;
+            var hops = HopsFromSpawn(layout);
+            var far = new List<Room>();
+            var farTaken = new List<Room>();
+            var near = new List<Room>();
+            foreach (Room r in layout.Rooms)
+            {
+                if (r == null || r.Role == RoomRole.Spawn) continue;
+                int h = hops.TryGetValue(r.Id, out int v) ? v : -1;
+                if (h >= RevolverMinHops) (avoid != null && avoid.Contains(r.Id) ? farTaken : far).Add(r);
+                else if (h >= 1) near.Add(r);
+            }
+            Shuffle(far, rng);
+            Shuffle(farTaken, rng);
+            near.Sort((a, b) => hops[b.Id].CompareTo(hops[a.Id])); // deepest first
+            foreach (var list in new[] { far, farTaken, near })
+                for (int i = 0; i < list.Count && picked.Count < count; i++) picked.Add(list[i].Id);
+            return picked;
+        }
+
+        void SpawnRevolver(int roomId)
+        {
+            Vector3 c = builder.RoomWorldCenter(roomId);
+            Vector3 offset = new Vector3(1f, 0f, 1f).normalized * RevolverOffset; // other diagonal from the medkit
+            var gun = RevolverPickup.Create(_root.transform, new Vector3(c.x, 0f, c.z) + offset, revolverModel, roomId,
+                                            $"Revolver_room{roomId}");
+            _revolvers.Add(gun);
         }
 
         /// <summary>Distinct non-spawn, non-exit room ids, biased far from the spawn.</summary>
@@ -329,6 +427,7 @@ namespace Game.Items
         {
             _medkits.Clear();
             _wires.Clear();
+            _revolvers.Clear();
             if (_root == null) return;
             if (Application.isPlaying) Destroy(_root); else DestroyImmediate(_root);
             _root = null;
