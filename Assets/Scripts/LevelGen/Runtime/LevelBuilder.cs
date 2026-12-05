@@ -414,15 +414,19 @@ namespace LevelGen.Unity
             // so its authored door sides face the lattice's corridors; positive yaw = clockwise from above, the
             // same sense as DoorSides.Rotate, so an authored North doorway ends up East at 90). prefabOffset is
             // authored in the prefab's own frame, so it is rotated by the same yaw - i.e. the rotation is about
-            // the room centre. No NavMeshModifier is added and no collider is synthesised: the prefab is a child
-            // of "Level", and the runtime NavMeshSurface collects its children's physics colliders, so whatever
-            // colliders the author put in the prefab (and only those) shape the NavMesh.
+            // the room centre. The prefab is a child of "Level", and the runtime NavMeshSurface collects its
+            // children's physics colliders, so the author's colliders shape the NavMesh. A prefab with NO
+            // collider at all gets one MeshCollider per renderer (RoomTemplateAsset.addCollidersIfMissing).
             if (asset != null && asset.prefab != null)
             {
                 Quaternion yaw = Quaternion.Euler(0f, room.TemplateRotationDeg, 0f);
                 GameObject instance = Instantiate(asset.prefab, holder.transform);
                 instance.name = asset.prefab.name;
                 instance.transform.localPosition = ToWorld(room.Center) + yaw * asset.prefabOffset;
+                // A quick model drop (no colliders at all) gets a MeshCollider per renderer, so its walls block
+                // and its floor bakes. Done before the small-collider exclusion below, which then also applies.
+                if (asset.addCollidersIfMissing && instance.GetComponentsInChildren<Collider>(true).Length == 0)
+                    AddMeshCollidersToRenderers(instance, asset);
                 // Small props an author leaves in a doorway (a padlock, a sign) must not carve the NavMesh and seal
                 // the room: anything under 1 m in every dimension is excluded from the bake. Walls and floors stay.
                 foreach (var col in instance.GetComponentsInChildren<Collider>(true))
@@ -574,6 +578,34 @@ namespace LevelGen.Unity
             if (mesh != null) runtimeMeshes.Add(mesh);
 
             return go;
+        }
+
+        static readonly HashSet<Mesh> s_warnedUnreadable = new HashSet<Mesh>();
+
+        /// <summary>
+        /// Gives every MeshRenderer under <paramref name="instance"/> a MeshCollider using its MeshFilter's mesh.
+        /// Used for prefab rooms authored with no colliders at all (RoomTemplateAsset.addCollidersIfMissing), and
+        /// by the editor's door-side detection. A mesh that is not Read/Write enabled works in the editor but is
+        /// skipped by MeshColliders added at runtime in a player build (and by the NavMesh bake), so it is
+        /// warned about once per mesh. Returns the number of colliders added.
+        /// </summary>
+        public static int AddMeshCollidersToRenderers(GameObject instance, UnityEngine.Object context)
+        {
+            int added = 0;
+            foreach (var mr in instance.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                var mf = mr.GetComponent<MeshFilter>();
+                if (mf == null || mf.sharedMesh == null || mr.GetComponent<Collider>() != null) continue;
+                var mc = mr.gameObject.AddComponent<MeshCollider>();
+                mc.sharedMesh = mf.sharedMesh;
+                added++;
+                if (!mf.sharedMesh.isReadable && s_warnedUnreadable.Add(mf.sharedMesh))
+                    Debug.LogWarning($"[LevelBuilder] '{instance.name}': mesh '{mf.sharedMesh.name}' on '{mr.name}' is not " +
+                                     "Read/Write enabled; the MeshCollider added for it will not work in a player build. " +
+                                     "Run CS462 > Create Main Scene (it enables Read/Write on auto-registered rooms) or " +
+                                     "tick Read/Write on the model import.", context);
+            }
+            return added;
         }
 
         /// <summary>

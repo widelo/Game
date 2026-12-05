@@ -31,6 +31,8 @@ serialized values in the scene file win.
 | `Shift` | sprint |
 | `Space` | jump |
 | `Ctrl` or `C` | crouch (sprint + crouch = slide) |
+| right mouse | fire the revolver |
+| `O` | lantern on/off (dev key; stops the oil burning) |
 | `Esc` | release / recapture the mouse cursor |
 | `Enter` / `Q` | new run / quit, on the RUN OVER screen (`Q` does nothing in the editor) |
 | `R` | rebuild the level with the same seed (dev) |
@@ -77,11 +79,8 @@ stretch stays under a 3 m ceiling. That needs Read/Write on the model import (`W
 `basicmonster.obj`); an unreadable mesh stays rigid and logs a warning. `CS462 > Render Blob Preview` writes a
 rigid-versus-blob contact sheet to `Logs/blob-preview.png` (needs graphics, so no `-nographics`).
 
-**Difficulty by floor.** The profile's `difficulty` list sets, per floor, the stalker count, a multiplier on
-stalker speed and an extra dark-room chance on top of `darkRoomChance`. Each row applies from its `fromFloor` on;
-the last row holds after that. The default curve keeps floor 1 exactly as tuned (3 stalkers, speed x1.0), adds
-darker rooms on floor 2, a fourth stalker from floor 3, and tops out at speed x1.06 so a chasing stalker
-(7.4 m/s x 1.06) stays under a sprint (8 m/s). An empty list makes every floor play like floor 1.
+**Difficulty by floor.** Stalkers, creepers, items and lantern oil are set per floor by the profile's difficulty
+curve; see [Floor difficulty](#floor-difficulty) below.
 
 **Goal:** find the 3 glowing keys (walk into them; listen for their hum), then go to the exit — a red panel with a padlock across
 the exit corridor. With all keys it turns green and opens; step into the exit room to escape. The next floor
@@ -91,6 +90,47 @@ The objective HUD (top centre) shows `FLOOR n  KEYS x/3` and the goal (`FIND THE
 and flashes `ESCAPED - FLOOR n` when you get out. The debug HUD (top left, `F1`) shows the seed, counts, the
 spawn, key and **exit** rooms, and — for the room you are standing in — its archetype, its **template name**
 and its **door count**.
+
+## Floor difficulty
+
+Each floor reads one row of the profile's `difficulty` list (`Assets/LevelGen/Resources/DefaultLevelGenProfile.asset`,
+type `LevelGen.Unity.FloorDifficulty`). A row applies from its `Floor` on until the next row; the last row holds for
+every floor after it. An empty list makes every floor play like floor 1.
+
+Edit it in the Inspector: select the profile asset and scroll to **Difficulty by floor**. The rows show as one
+compact table (`Assets/Editor/DifficultyCurveEditor.cs`) with **Add row** (copies the last row, one floor later),
+**x** to remove a row, and **Reset to default curve** (the rows in `FloorDifficulty.DefaultCurve()`). Rows are
+kept sorted by floor.
+
+| Column | Field | What it does |
+|---|---|---|
+| Floor | `fromFloor` | first floor (1-based) the row applies to |
+| Stalkers | `stalkers` | stalkers on the floor, 1-4 (`AStarDirector.enemyCount`) |
+| Speed | `stalkerSpeed` | multiplier on every stalker speed, 0.5-1.5; above about 1.07 a sprint no longer pulls away |
+| Dark | `extraDarkRoomChance` | added to the profile's `darkRoomChance` (sum clamped to 0-1) |
+| Creepers | `creepers` | creepers on the floor: silent walkers that detonate next to you |
+| Medkits | `medkits` | medkits placed in rooms |
+| Tripwires | `tripwires` | trip wires strung across corridors; tripping one is a loud noise |
+| Oil s | `lanternOilSeconds` | lantern oil you get at the start of the floor, in seconds at full flame |
+| Oil cans | `oilCans` | oil cans placed in rooms |
+
+The debug HUD (`F1`) shows the current floor's row: `floor N: stalkers S creepers C medkits M wires W`.
+
+**Items.**
+
+- **Medkit** - walk into it to heal.
+- **Trip wire** - a wire across a corridor; walking through it makes a loud noise that draws the stalkers.
+- **Oil can** - refills the lantern.
+- **Revolver** - fired with the right mouse button.
+
+**Runtime models must be referenced from the scene or live under a `Resources` folder.** `AssetDatabase` only
+exists in the editor, so a model loaded that way is null in a player build. `SceneBootstrap` fills every
+`model` / `prefab` field of the creeper, item, lantern and gun components with the models in `Assets/Models`
+(`Creeper.obj`, `Medkit.obj`, `WiretrapandWire.obj`, `lantern.obj`, `SciFiGunLight.FBX`) when it writes
+`Main.unity`, and Headless Verify fails if any of those fields is empty.
+
+Placement rules (which rooms and corridors) are in
+[docs/HOW-GENERATION-WORKS.md](docs/HOW-GENERATION-WORKS.md#8-threats-and-items-per-floor).
 
 ## The CS462 menu
 
@@ -199,12 +239,13 @@ the monster model and AI are placeholders (`Assets/Scripts/Enemy/StalkerBrain.cs
 
 ## Adding a room (teammates)
 
-1. Build the prefab: root at the floor centre, floor at y=0 with a collider, walls with colliders, one doorway in the middle of one wall at least 3.2 m wide and 3 m tall. Do not pre-rotate it; the generator rotates the room to meet the corridor.
-2. Project window: Create > CS462 > Room Template. Drag the prefab in, tick only the door side you built, min/max doors 1, untick generate walls/ceiling/props (keep floor on only if the prefab has no floor collider), choose an affinity (Any, SpawnOnly, ExitOnly).
-3. Add the template to the `templates` list of `Assets/LevelGen/Resources/DefaultLevelGenProfile.asset`. Weight sets how often it appears (Procedural is 4).
-4. Play. `CS462 > Headless Verify` reports a doorway that does not line up.
+1. Drop the prefab in `Assets/RoomFolder/Prefabs/`.
+2. Run `CS462 > Create Main Scene`, or just press Play (entering Play registers any prefab no template references yet).
+3. Done. The bootstrap creates `Assets/LevelGen/Templates/<PrefabName>.asset`, measures the footprint and centring, adds MeshColliders at build time if the prefab has none, and puts the room in the profile.
 
-The four stock templates (Procedural, SpawnRoom, EndRoom, TeammateRoom) are rewritten from code by `CS462 > Create Main Scene`; templates you add are kept.
+The doorway is detected: rays at 1.2 m and 2.0 m look for a gap of at least 2.4 m in each wall, and the longest one becomes the room's one door side. The generator rotates the room to meet the corridor, so do not pre-rotate it. The Console line `[RoomPrefabRegistry] <name> doorway scan: ...` shows the gap found on each side. **If it says no doorway was found, cut one** (about 3.2 m wide and 3 m tall, centred on one wall). Until then the room is a sealed dead end. Re-run Create Main Scene after editing the prefab; auto templates are re-measured each time.
+
+For special cases (a spawn- or exit-only room, a different weight, several doors), make the template by hand as described in `docs/EXTENDING.md` section 1. A prefab that a hand-made template references is never auto-registered. The four stock templates (Procedural, SpawnRoom, EndRoom, TeammateRoom) are rewritten from code; templates you add are kept.
 
 ## Dropping in audio
 

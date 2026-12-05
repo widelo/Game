@@ -117,6 +117,8 @@ namespace Game.Jumpscare
 
         void OnDestroy()
         {
+            foreach (var boss in _hookedBosses) if (boss != null) boss.onAttackHit.RemoveListener(Trigger);
+            _hookedBosses.Clear();
             Watch(null);
             if (Instance == this) { Instance = null; ObjectiveSounds.StalkerHitStingReplaced = false; }
         }
@@ -126,7 +128,24 @@ namespace Game.Jumpscare
             if (_active && Time.unscaledTime - LastTriggeredAt >= Duration) _active = false;
             if (Time.unscaledTime < _nextScan) return;
             _nextScan = Time.unscaledTime + ScanInterval;
+            // The scare is the STALKER's face, so it fires on stalker strikes only (StalkerBoss.onAttackHit),
+            // not on every hit the player takes: a creeper blast or a trap shows the health vignette instead.
+            // Target is still tracked (HUD/tests read it) but its generic onHit is no longer a trigger.
             Watch(FindTarget());
+            WatchBosses();
+        }
+
+        readonly System.Collections.Generic.HashSet<StalkerBoss> _hookedBosses = new System.Collections.Generic.HashSet<StalkerBoss>();
+
+        void WatchBosses()
+        {
+            _hookedBosses.RemoveWhere(b => b == null);
+            foreach (var boss in FindObjectsByType<StalkerBoss>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+            {
+                if (_hookedBosses.Contains(boss)) continue;
+                boss.onAttackHit.AddListener(Trigger);
+                _hookedBosses.Add(boss);
+            }
         }
 
         /// <summary>The director's player target when there is one, else whichever StalkerTarget exists.</summary>
@@ -142,9 +161,7 @@ namespace Game.Jumpscare
         {
             if (ReferenceEquals(next, _target)) return;
             // A destroyed target's UnityEvent is still a plain managed object, so unhooking it is safe.
-            if (!ReferenceEquals(_target, null)) _target.onHit.RemoveListener(Trigger);
-            _target = next;
-            if (_target != null) _target.onHit.AddListener(Trigger);
+            _target = next; // tracked only; stalker strikes trigger the scare via StalkerBoss.onAttackHit
         }
 
         // ------------------------------------------------------------------ trigger

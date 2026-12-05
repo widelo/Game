@@ -37,26 +37,47 @@ MonoBehaviour:
   corridorLightSpacing: 7
   difficulty:
   - fromFloor: 1
-    stalkers: 3
+    stalkers: 1
     stalkerSpeed: 1
     extraDarkRoomChance: 0
+    creepers: 1
+    medkits: 2
+    tripwires: 2
+    lanternOilSeconds: 200
+    oilCans: 2
   - fromFloor: 2
-    stalkers: 3
-    stalkerSpeed: 1.03
+    stalkers: 2
+    stalkerSpeed: 1.02
     extraDarkRoomChance: 0.08
-  - fromFloor: 3
-    stalkers: 4
-    stalkerSpeed: 1.05
+    creepers: 1
+    medkits: 2
+    tripwires: 2
+    lanternOilSeconds: 180
+    oilCans: 2
+  - fromFloor: 4
+    stalkers: 3
+    stalkerSpeed: 1.04
     extraDarkRoomChance: 0.15
-  - fromFloor: 5
-    stalkers: 4
+    creepers: 2
+    medkits: 2
+    tripwires: 3
+    lanternOilSeconds: 160
+    oilCans: 2
+  - fromFloor: 7
+    stalkers: 3
     stalkerSpeed: 1.06
     extraDarkRoomChance: 0.25
+    creepers: 3
+    medkits: 1
+    tripwires: 4
+    lanternOilSeconds: 140
+    oilCans: 1
   templates:
   - {fileID: 11400000, guid: bd51cb968739f204c82e2fae9c34ad47, type: 2}
   - {fileID: 11400000, guid: 31c596bfb78efef458e10798fe07b073, type: 2}
   - {fileID: 11400000, guid: 219a029e2fb46224298f3bf6f16b0fec, type: 2}
   - {fileID: 11400000, guid: e934d7c12650a844aa510b4634913103, type: 2}
+  - {fileID: 11400000, guid: ea68a18b96735354aa5ecc9f477fde25, type: 2}
   propPrefabs:
   - type: 0
     prefab: {fileID: 8630640014681758926, guid: 2a3b3a882d9cfc74392ec24693855ae8, type: 3}

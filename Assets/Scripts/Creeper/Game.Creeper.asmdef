@@ -1,0 +1,20 @@
+{
+    "name": "Game.Creeper",
+    "rootNamespace": "Game.Creeper",
+    "references": [
+        "LevelGen.Core",
+        "LevelGen.Unity",
+        "Game.Player",
+        "Game.Enemy",
+        "StalkerAI.Runtime"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

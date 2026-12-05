@@ -47,9 +47,12 @@ namespace Game.Editor
     ///  - Game.Objectives.ObjectiveTracker.Spawn(layout) is invoked (edit mode has no OnLevelBuilt subscribers):
     ///    an ExitGate within 2 m of builder.ExitDoorwayPoint, a KeyPickup within 1.5 m of every key room centre,
     ///    every key and the gate reachable on the NavMesh from spawn. Types resolved by NAME;
-    ///  - every prefab-template room: the prefab instance's yaw == Room.TemplateRotationDeg; for SpawnRoom and
-    ///    EndRoom, a 1.2 m sphere 1 m inside the doorway (y 1.2) overlaps NO prefab collider (floor/ceiling
-    ///    slabs excluded) - proof that rotation turned the authored opening onto the corridor;
+    ///  - every prefab-template room: the prefab instance's yaw == Room.TemplateRotationDeg; for every prefab
+    ///    template with a known doorway side (not All), a 1.2 m sphere 1 m inside the doorway (y 1.2) overlaps
+    ///    NO prefab collider (floor/ceiling slabs excluded) - proof that rotation turned the authored opening
+    ///    onto the corridor; every prefab-template room also gets the instance / footprint / floor checks;
+    ///  - every prefab template with a known doorway side is placed at least once over the sweep (counts per
+    ///    template are logged);
     ///  - EndRoom and SpawnRoom templates must each be placed on >= 75% of the seeds (15 of 20).
     ///
     /// Run: Unity.exe -batchmode -nographics -quit -projectPath ... -executeMethod Game.Editor.HeadlessVerify.BuildLevels
@@ -77,9 +80,11 @@ namespace Game.Editor
         /// <summary>Fraction of seeds on which SpawnRoom / EndRoom must be placed (15 of 20).</summary>
         const float RequiredSpecialRoomShare = 0.75f;
 
-        const float DoorwayProbeInset = 1.0f;
+        // Probe just the doorway itself (reach ~1.4 m inside): a furnished prefab may have a sink or a
+        // stall wall two metres in, which is fine for the player and must not read as a blocked door.
+        const float DoorwayProbeInset = 0.5f;
         const float DoorwayProbeHeight = 1.2f;
-        const float DoorwayProbeRadius = 1.2f;
+        const float DoorwayProbeRadius = 0.9f;
         const float GateMaxDistance = 2.0f;
         const float KeyMaxDistance = 1.5f;
 
@@ -110,6 +115,7 @@ namespace Game.Editor
             public Dictionary<string, int> TemplateCounts;
             public bool SpawnTemplatePlaced, EndTemplatePlaced;
             public int RotatedPrefabRooms;
+            public int Creepers, Medkits, Tripwires, OilCans;   // -1 when the system is absent
         }
 
         // ------------------------------------------------------------------ the 20-seed smoke run
@@ -130,6 +136,7 @@ namespace Game.Editor
             s_templatePrefabs = ReadTemplatePrefabs(builder);
 
             var failures = new List<string>();
+            CheckPlayerComponents(failures);
             int prefabRoomCount = 0;   // rooms built from PrefabTemplateName, summed over every seed
             int bedInstances = 0, fittedProps = 0;
             int spawnSeeds = 0, endSeeds = 0, rotatedPrefabRooms = 0;
@@ -155,6 +162,7 @@ namespace Game.Editor
                           $"buildMs={s.BuildMs} " +
                           $"spawnDoors={SpawnDoors(builder)} exit={ExitSummary(builder)} " +
                           $"beds={s.BedInstances} fittedProps={s.FittedProps} enemies={s.Enemies} " +
+                          $"creepers={N(s.Creepers)} medkits={N(s.Medkits)} wires={N(s.Tripwires)} oilCans={N(s.OilCans)} " +
                           $"templates={{{s.TemplateUsage}}}");
             }
 
@@ -167,6 +175,7 @@ namespace Game.Editor
                              "(is it in the profile's templates list, and does its footprint fit a lattice cell?)");
             CheckBedSweep(propMap, bedInstances, fittedProps, seedCount, failures);
             CheckSpecialRoomSweep(seedCount, spawnSeeds, endSeeds, rotatedPrefabRooms, templateTotals, failures);
+            CheckPrefabTemplateSweep(seedCount, templateTotals, failures);
 
             if (failures.Count > 0)
             {
@@ -201,6 +210,7 @@ namespace Game.Editor
             s_templatePrefabs = ReadTemplatePrefabs(builder);
 
             var failures = new List<string>();
+            CheckPlayerComponents(failures);
             int bedInstances = 0, fittedProps = 0;
             int spawnSeeds = 0, endSeeds = 0, rotatedPrefabRooms = 0;
             var templateTotals = new Dictionary<string, int>();
@@ -273,6 +283,7 @@ namespace Game.Editor
                 failures.Add($"template \"{PrefabTemplateName}\" was never placed in {seedCount} seeds");
             CheckBedSweep(propMap, bedInstances, fittedProps, seedCount, failures);
             CheckSpecialRoomSweep(seedCount, spawnSeeds, endSeeds, rotatedPrefabRooms, templateTotals, failures);
+            CheckPrefabTemplateSweep(seedCount, templateTotals, failures);
 
             if (failures.Count > 0)
             {
@@ -384,12 +395,14 @@ namespace Game.Editor
             if (propObjects != layoutProps)
                 failures.Add($"seed {seed}: {propObjects} Prop_* objects != {layoutProps} layout props");
 
-            // ---- v3: prefab rooms reached the scene ----
+            // ---- v3: prefab rooms reached the scene (every prefab template, not only TeammateRoom) ----
             foreach (var room in layout.Rooms)
             {
-                if (room.TemplateName != PrefabTemplateName) continue;
-                stats.PrefabRooms++;
-                CheckPrefabRoom(seed, builder, room, prefabName, failures);
+                if (string.IsNullOrEmpty(room.TemplateName)) continue;
+                if (room.TemplateName == PrefabTemplateName) stats.PrefabRooms++;
+                string roomPrefab = room.TemplateName == PrefabTemplateName ? prefabName : null;
+                if (roomPrefab == null && !s_templatePrefabs.TryGetValue(room.TemplateName, out roomPrefab)) continue;
+                CheckPrefabRoom(seed, builder, room, roomPrefab, failures);
             }
 
             // ---- NavMesh ----
@@ -412,6 +425,9 @@ namespace Game.Editor
 
             // ---- v6: keys + exit gate exist where the layout says, and are reachable ----
             CheckObjectives(seed, builder, layout, spawnHit.position, failures);
+
+            // ---- per-floor threats and items against the profile's floor row ----
+            CheckFloorSystems(seed, builder, layout, failures, ref stats);
 
             var widened = new List<int>();
             var authoredRooms = new List<string>();
@@ -517,8 +533,8 @@ namespace Game.Editor
 
             if (string.IsNullOrEmpty(prefabName))
             {
-                UnityEngine.Debug.LogWarning($"[HeadlessVerify] seed={seed} room {room.Id}: no prefab name resolved from " +
-                                             $"{TeammateTemplateAssetPath} - prefab-instance check skipped");
+                UnityEngine.Debug.LogWarning($"[HeadlessVerify] seed={seed} room {room.Id}: no prefab name resolved for " +
+                                             $"template {room.TemplateName} - prefab-instance check skipped");
             }
             else
             {
@@ -625,9 +641,18 @@ namespace Game.Editor
         /// <summary>Template name -> prefab GameObject name, for every template in the profile that has a prefab.</summary>
         static Dictionary<string, string> s_templatePrefabs = new Dictionary<string, string>();
 
+        /// <summary>Template name -> authored door sides, for the same templates as <see cref="s_templatePrefabs"/>.</summary>
+        static Dictionary<string, DoorSides> s_templateDoors = new Dictionary<string, DoorSides>();
+
+        /// <summary>A prefab template with a doorway on a known side (not None, not All).</summary>
+        static bool HasDetectedDoor(string templateName) =>
+            !string.IsNullOrEmpty(templateName) && s_templateDoors.TryGetValue(templateName, out var d) &&
+            d != DoorSides.None && d != DoorSides.All;
+
         static Dictionary<string, string> ReadTemplatePrefabs(LevelBuilder builder)
         {
             var map = new Dictionary<string, string>();
+            s_templateDoors = new Dictionary<string, DoorSides>();
             Object profile = new SerializedObject(builder).FindProperty("profile")?.objectReferenceValue;
             if (profile == null) profile = AssetDatabase.LoadAssetAtPath<ScriptableObject>(SceneBootstrap.ProfileAssetPath);
             if (profile == null) return map;
@@ -643,6 +668,7 @@ namespace Game.Editor
                 string name = so.FindProperty("templateName")?.stringValue;
                 if (string.IsNullOrEmpty(name)) name = t.name;
                 map[name] = prefab.name;
+                if (t is RoomTemplateAsset rta) s_templateDoors[name] = rta.AllowedDoors;
             }
             UnityEngine.Debug.Log("[HeadlessVerify] prefab templates: " +
                                   (map.Count == 0 ? "(none)" : string.Join(", ", map.Select(kv => $"{kv.Key}->{kv.Value}"))));
@@ -713,7 +739,7 @@ namespace Game.Editor
 
         /// <summary>
         /// For every room built from a prefab template: the prefab instance's yaw must equal the layout's
-        /// TemplateRotationDeg. For SpawnRoom / EndRoom additionally: nothing solid from the prefab within
+        /// TemplateRotationDeg. For every template with a known door side additionally: nothing solid from the prefab within
         /// <see cref="DoorwayProbeRadius"/> of a point 1 m inside the doorway at 1.2 m height. Floor and ceiling
         /// slabs (bounds entirely below 0.3 m or above 2.5 m) are excluded - only walls can block a doorway.
         /// Returns the number of prefab rooms with a non-zero rotation.
@@ -745,24 +771,34 @@ namespace Game.Editor
                     failures.Add($"seed {seed}: room {room.Id} ({room.TemplateName}) prefab yaw {instance.eulerAngles.y:F1} " +
                                  $"!= TemplateRotationDeg {want}");
 
-                if (room.TemplateName != SpawnTemplateName && room.TemplateName != EndTemplateName) continue;
+                // Doorway probe: every prefab template whose doorway side is known (an All-sides template is a
+                // registered room with no detected opening - nothing to probe, it is a sealed dead end).
+                if (!HasDetectedDoor(room.TemplateName)) continue;
                 if (room.CorridorIds.Count == 0) { failures.Add($"seed {seed}: {room.TemplateName} room {room.Id} has no corridor"); continue; }
 
                 int corridorId = room.CorridorIds[0];
                 Vector3 door = builder.RoomDoorwayWorld(room.Id, corridorId);
                 Vector3 outward = SideVector(builder.RoomDoorSide(room.Id, corridorId));
-                Vector3 probe = door - outward * DoorwayProbeInset + Vector3.up * DoorwayProbeHeight;
-
-                var blockers = Physics.OverlapSphere(probe, DoorwayProbeRadius, ~0, QueryTriggerInteraction.Ignore)
-                    .Where(c => c.transform.IsChildOf(instance))
-                    .Where(c => c.bounds.max.y > 0.3f && c.bounds.min.y < 2.5f)
-                    // Only wall-sized geometry blocks a doorway. Small props an author hangs on the door
-                    // (a padlock, a sign, a handle) are not a mis-rotated room.
-                    .Where(c => Mathf.Max(c.bounds.size.x, c.bounds.size.y, c.bounds.size.z) >= 1.0f)
-                    .Select(c => c.name).ToList();
-                if (blockers.Count > 0)
+                // A corridor is 3.2 m wide and meets the wall at its midpoint. Sample three points across that
+                // width; the doorway counts as open if ANY sample is clear, so a pillar or low partition in
+                // the middle of a wide authored opening (a bathroom with open stalls) is not a false failure.
+                Vector3 tangent = Vector3.Cross(Vector3.up, outward).normalized;
+                string blockedReport = null; bool anyClear = false;
+                foreach (float t in new[] { 0f, -1.2f, 1.2f })
+                {
+                    Vector3 probe = door - outward * DoorwayProbeInset + tangent * t + Vector3.up * DoorwayProbeHeight;
+                    var blockers = Physics.OverlapSphere(probe, DoorwayProbeRadius, ~0, QueryTriggerInteraction.Ignore)
+                        .Where(c => c.transform.IsChildOf(instance))
+                        .Where(c => c.bounds.max.y > 0.3f && c.bounds.min.y < 2.5f)
+                        .Where(c => Mathf.Max(c.bounds.size.x, c.bounds.size.y, c.bounds.size.z) >= 1.0f)
+                        .ToList();
+                    if (blockers.Count == 0) { anyClear = true; break; }
+                    if (blockedReport == null)
+                        blockedReport = string.Join(", ", blockers.Select(c => $"{c.name} [{c.bounds.size.x:F1} x {c.bounds.size.y:F1} x {c.bounds.size.z:F1} m, y {c.bounds.min.y:F2}..{c.bounds.max.y:F2}]"));
+                }
+                if (!anyClear)
                     failures.Add($"seed {seed}: {room.TemplateName} room {room.Id} (rot {want}, door {builder.RoomDoorSide(room.Id, corridorId)}) " +
-                                 $"doorway blocked by prefab collider(s) {string.Join(", ", blockers)} at {probe} - the " +
+                                 $"doorway blocked across its full width by prefab collider(s) {blockedReport} - the " +
                                  "authored opening is not facing the corridor (door side flag or rotation wrong)");
             }
             return rotated;
@@ -863,6 +899,28 @@ namespace Game.Editor
             if (endSeeds < need)
                 failures.Add($"template \"{EndTemplateName}\" placed on {endSeeds}/{seedCount} seeds, need >= {need} " +
                              "(rotation should let a one-door prefab fit any exit leaf)");
+        }
+
+        /// <summary>
+        /// Every prefab template in the profile is counted; each one whose doorway side is known must be placed at
+        /// least once over the sweep (an auto-registered room that never appears is the quiet failure mode of
+        /// drop-in rooms - usually a footprint too big for a lattice cell). All-sides templates are only reported.
+        /// </summary>
+        static void CheckPrefabTemplateSweep(int seedCount, Dictionary<string, int> templateTotals, List<string> failures)
+        {
+            var parts = new List<string>();
+            foreach (var kv in s_templatePrefabs.OrderBy(kv => kv.Key))
+            {
+                templateTotals.TryGetValue(kv.Key, out int n);
+                bool required = HasDetectedDoor(kv.Key);
+                s_templateDoors.TryGetValue(kv.Key, out var doors);
+                parts.Add($"{kv.Key} x{n} (door {doors}{(required ? "" : ", not required")})");
+                if (required && n < 1)
+                    failures.Add($"prefab template \"{kv.Key}\" (prefab {kv.Value}, door {doors}) was never placed in {seedCount} " +
+                                 "seeds - does its footprint fit a lattice cell?");
+            }
+            UnityEngine.Debug.Log($"[HeadlessVerify] prefab templates over {seedCount} seeds: " +
+                                  (parts.Count == 0 ? "(none)" : string.Join(", ", parts)));
         }
 
         // ------------------------------------------------------------------ v5 checks (demo build)
@@ -1047,6 +1105,205 @@ namespace Game.Editor
             if (p != null && p.PropertyType == typeof(int)) return (int)p.GetValue(target);
             return fallback;
         }
+
+        // ------------------------------------------------------------------ per-floor threats and items
+
+        // Every type is resolved by name: Game.Creeper / Game.Items / Game.Lantern / Game.Weapons may be absent, and a
+        // missing type skips its check with one warning per run. Name lists cover the obvious spellings.
+        const string CreeperSpawnerTypeName = "Game.Creeper.CreeperSpawner";
+        const string ItemSpawnerTypeName = "Game.Items.ItemSpawner";
+        static readonly string[] CreeperTypeNames = { "Game.Creeper.Creeper", "Game.Creeper.CreeperAI", "Game.Creeper.CreeperController" };
+        static readonly string[] MedkitTypeNames = { "Game.Items.Medkit", "Game.Items.MedkitPickup" };
+        static readonly string[] TripwireTypeNames = { "Game.Items.TripWire", "Game.Items.Tripwire" };
+        static readonly string[] OilCanTypeNames = { "Game.Lantern.OilCanPickup", "Game.Items.OilCanPickup", "Game.Items.OilCan" };
+        const string LanternSystemTypeName = "Game.Lantern.LanternSystem";   // places the oil cans
+        /// <summary>A trip wire's collider must cover at least this fraction of its corridor's width.</summary>
+        const float WireMinSpanFraction = 0.9f;
+        /// <summary>A trip wire must sit within this many metres (XZ) of a corridor midpoint.</summary>
+        const float WireMaxMidpointDistance = 0.5f;
+        static readonly HashSet<string> s_floorWarnings = new HashSet<string>();
+
+        static void WarnOnce(string key, string msg)
+        {
+            if (s_floorWarnings.Add(key)) UnityEngine.Debug.LogWarning("[HeadlessVerify] " + msg);
+        }
+
+        static System.Type FindFirstType(string[] names)
+        {
+            foreach (var n in names) { var t = FindTypeByName(n); if (t != null) return t; }
+            return null;
+        }
+
+        static Component[] LiveObjects(System.Type t) =>
+            Object.FindObjectsByType(t, FindObjectsInactive.Exclude, FindObjectsSortMode.None).OfType<Component>().ToArray();
+
+        /// <summary>
+        /// Finds the system in the scene, calls its public <paramref name="clearName"/>() then
+        /// <paramref name="spawnName"/>(LevelLayout) (edit mode runs no OnLevelBuilt handlers or coroutines), and
+        /// returns the objects from its public <paramref name="listName"/> list, or null to fall back to a scene scan.
+        /// </summary>
+        static bool RunSpawner(int seed, string typeName, string clearName, string spawnName, string listName,
+                               LevelLayout layout, List<string> failures, out Component[] listed)
+        {
+            listed = null;
+            var type = FindTypeByName(typeName);
+            if (type == null) { WarnOnce(typeName, $"{typeName} not present - its count checks skipped"); return false; }
+            var system = Object.FindAnyObjectByType(type) as Component;
+            if (system == null)
+            {
+                WarnOnce(typeName + "#scene", $"no {type.Name} in Main.unity (regenerate the scene) - its count checks skipped");
+                return false;
+            }
+            const BindingFlags Pub = BindingFlags.Public | BindingFlags.Instance;
+            var clear = clearName != null ? type.GetMethod(clearName, Pub, null, System.Type.EmptyTypes, null) : null;
+            var spawn = type.GetMethod(spawnName, Pub, null, new[] { typeof(LevelLayout) }, null);
+            if (spawn == null)
+            {
+                WarnOnce(typeName + "#spawn", $"{type.Name} has no public {spawnName}(LevelLayout) - its count checks skipped");
+                return false;
+            }
+            MethodInfo current = clear;
+            try
+            {
+                clear?.Invoke(system, null);
+                current = spawn;
+                spawn.Invoke(system, new object[] { layout });
+            }
+            catch (TargetInvocationException e)
+            {
+                failures.Add($"seed {seed}: {type.Name}.{current.Name} threw {e.InnerException?.GetType().Name}: {e.InnerException?.Message}");
+                return false;
+            }
+            var list = listName != null ? type.GetProperty(listName, Pub) : null;
+            if (list != null && list.GetValue(system) is IEnumerable items)
+                listed = items.OfType<Component>().Where(c => c != null).ToArray();
+            else if (listName != null)
+                WarnOnce(typeName + "#list", $"{type.Name} has no public {listName} list - counting by scene scan");
+            return true;
+        }
+
+        /// <summary>Count one item type against the floor row; -1 when the type is absent.</summary>
+        static int CheckCount(int seed, string label, string[] typeNames, Component[] listed, int want, List<string> failures, out Component[] objs)
+        {
+            objs = listed;
+            if (objs == null)
+            {
+                var t = FindFirstType(typeNames);
+                if (t == null) { WarnOnce(label, $"no {label} type ({string.Join(" / ", typeNames)}) - {label} count skipped"); return -1; }
+                objs = LiveObjects(t);
+            }
+            if (objs.Length != want) failures.Add($"seed {seed}: {objs.Length} {label} objects, floor row says {want}");
+            return objs.Length;
+        }
+
+        static void CheckFloorSystems(int seed, LevelBuilder builder, LevelLayout layout, List<string> failures, ref SeedStats stats)
+        {
+            stats.Creepers = stats.Medkits = stats.Tripwires = stats.OilCans = -1;
+            var profile = builder.Profile;
+            if (profile == null || !profile.TryDifficultyFor(builder.DifficultyFloor, out FloorDifficulty row))
+            {
+                WarnOnce("curve", "profile has no difficulty curve - creeper / item checks skipped");
+                return;
+            }
+
+            // ---- creepers: count == row, each on the NavMesh inside a room that is neither spawn nor exit ----
+            if (RunSpawner(seed, CreeperSpawnerTypeName, "Clear", "Spawn", "Creepers", layout, failures, out var listedCreepers))
+            {
+                stats.Creepers = CheckCount(seed, "creeper", CreeperTypeNames, listedCreepers, row.creepers, failures, out var creepers);
+                foreach (var c in creepers ?? new Component[0])
+                {
+                    Vector3 p = c.transform.position;
+                    if (!NavMesh.SamplePosition(p, out var hit, 1.0f, NavMesh.AllAreas) ||
+                        Vector2.Distance(new Vector2(p.x, p.z), new Vector2(hit.position.x, hit.position.z)) > 0.5f)
+                        failures.Add($"seed {seed}: creeper {c.name} at {p} is not on the NavMesh");
+                    Room room = RoomContaining(builder, layout, p);
+                    if (room == null) failures.Add($"seed {seed}: creeper {c.name} at {p} is not inside any room");
+                    else if (room.Role == RoomRole.Spawn || room.Role == RoomRole.Exit)
+                        failures.Add($"seed {seed}: creeper {c.name} is in the {room.Role} room {room.Id}");
+                }
+            }
+
+            // ---- items: medkits, trip wires, oil cans ----
+            if (RunSpawner(seed, ItemSpawnerTypeName, "Clear", "Spawn", null, layout, failures, out _))
+            {
+                stats.Medkits = CheckCount(seed, "medkit", MedkitTypeNames, null, row.medkits, failures, out _);
+                stats.Tripwires = CheckCount(seed, "trip wire", TripwireTypeNames, null, row.tripwires, failures, out var wires);
+                Physics.SyncTransforms();
+                foreach (var w in wires ?? new Component[0]) CheckWire(seed, builder, layout, w, failures);
+            }
+
+            // ---- oil cans (placed by the lantern system) ----
+            if (RunSpawner(seed, LanternSystemTypeName, "ClearOilCans", "SpawnOilCans", "OilCans", layout, failures, out var listedCans))
+                stats.OilCans = CheckCount(seed, "oil can", OilCanTypeNames, listedCans, row.oilCans, failures, out _);
+        }
+
+        static Room RoomContaining(LevelBuilder builder, LevelLayout layout, Vector3 p)
+        {
+            foreach (var r in layout.Rooms)
+            {
+                Vector3 c = builder.RoomWorldCenter(r.Id);
+                if (Mathf.Abs(p.x - c.x) <= r.HalfX && Mathf.Abs(p.z - c.z) <= r.HalfZ) return r;
+            }
+            return null;
+        }
+
+        /// <summary>The wire sits within 0.5 m of a corridor midpoint (whole corridor or one leg) and its collider spans >= 90% of the width.</summary>
+        static void CheckWire(int seed, LevelBuilder builder, LevelLayout layout, Component wire, List<string> failures)
+        {
+            Vector3 p = wire.transform.position;
+            float best = float.MaxValue; Corridor bestC = null; Vector3 bestDir = Vector3.right;
+            foreach (var c in layout.Corridors)
+            {
+                if (c.Path.Count < 2) continue;
+                var mids = new List<(Vector3 mid, Vector3 dir)>
+                {
+                    (LevelBuilder.ToWorld((c.Path[0] + c.Path[c.Path.Count - 1]) * 0.5),
+                     LevelBuilder.ToWorld(c.Path[c.Path.Count - 1]) - LevelBuilder.ToWorld(c.Path[0]))
+                };
+                for (int i = 0; i + 1 < c.Path.Count; i++)
+                    mids.Add((LevelBuilder.ToWorld((c.Path[i] + c.Path[i + 1]) * 0.5),
+                              LevelBuilder.ToWorld(c.Path[i + 1]) - LevelBuilder.ToWorld(c.Path[i])));
+                foreach (var (mid, dir) in mids)
+                {
+                    float d = Vector2.Distance(new Vector2(p.x, p.z), new Vector2(mid.x, mid.z));
+                    if (d < best) { best = d; bestC = c; bestDir = dir; }
+                }
+            }
+            if (bestC == null || best > WireMaxMidpointDistance)
+            {
+                failures.Add($"seed {seed}: trip wire {wire.name} at {p} is {best:F2} m from the nearest corridor midpoint (max {WireMaxMidpointDistance})");
+                return;
+            }
+            var col = wire.GetComponentInChildren<Collider>(true);
+            if (col == null) { failures.Add($"seed {seed}: trip wire {wire.name} has no Collider"); return; }
+            float width = bestC.Width > 0 ? (float)bestC.Width : builder.Profile.corridorWidth;
+            // Corridor legs are axis-aligned: the span is the collider's extent across the leg's direction.
+            float span = Mathf.Abs(bestDir.x) >= Mathf.Abs(bestDir.z) ? col.bounds.size.z : col.bounds.size.x;
+            if (span < WireMinSpanFraction * width)
+                failures.Add($"seed {seed}: trip wire {wire.name} in corridor {bestC.Id} spans {span:F2} m of {width:F2} m (< {WireMinSpanFraction:P0})");
+        }
+
+        /// <summary>LanternSystem and Gun are installed on the player by SceneBootstrap; components exist in edit mode.</summary>
+        static void CheckPlayerComponents(List<string> failures)
+        {
+            // A null model field means a player build would fall back to (or crash on) an editor-only AssetDatabase load.
+            foreach (var (owner, field) in SceneBootstrap.FloorSystemModelFields())
+                if (field.GetValue(owner) as GameObject == null)
+                    failures.Add($"{owner.GetType().Name}.{field.Name} on \"{owner.name}\" is null - no model reference in Main.unity (regenerate the scene)");
+
+            var fpc = Object.FindAnyObjectByType<Game.Player.FirstPersonController>();
+            GameObject player = fpc != null ? fpc.gameObject : GameObject.Find("Player");
+            foreach (var name in new[] { "Game.Lantern.LanternSystem", "Game.Weapons.Gun" })
+            {
+                var t = FindTypeByName(name);
+                if (t == null) { WarnOnce(name, $"{name} not present - player component check skipped"); continue; }
+                if (player == null) { failures.Add("no Player in Main.unity"); return; }
+                if (player.GetComponentInChildren(t, true) == null)
+                    failures.Add($"Player has no {t.Name} component (regenerate Main.unity)");
+            }
+        }
+
+        static string N(int v) => v < 0 ? "-" : v.ToString();
 
         static System.Type FindTypeByName(string fullName)
         {

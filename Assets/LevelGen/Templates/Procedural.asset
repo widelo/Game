@@ -36,3 +36,5 @@ MonoBehaviour:
   prefab: {fileID: 0}
   prefabOffset: {x: 0, y: 0, z: 0}
   floorMaterialOverride: {fileID: 0}
+  addCollidersIfMissing: 1
+  autoRegistered: 0
