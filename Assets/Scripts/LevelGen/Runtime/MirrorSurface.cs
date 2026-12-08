@@ -96,6 +96,10 @@ namespace LevelGen.Unity
         public static GameObject Build(Transform parent, Vector3 wallPoint, Vector3 wallNormalIntoRoom,
                                        float width = 1.2f, float height = 1.8f, float centreHeight = 1.5f)
         {
+            // Headless (-nographics) runs have no graphics device: a RenderTexture cannot be created there and
+            // logs an error. A mirror then degrades to a plain dark panel so tests and verify stay clean.
+            if (UnityEngine.SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+                return BuildDarkPanel(parent, wallPoint, wallNormalIntoRoom, width, height, centreHeight);
             Vector3 n = wallNormalIntoRoom;
             n.y = 0f;
             n = n.sqrMagnitude > 1e-8f ? n.normalized : Vector3.back;
@@ -361,5 +365,29 @@ namespace LevelGen.Unity
         static Material FrameMaterial =>
             frameMaterial != null ? frameMaterial
                                   : (frameMaterial = LevelMaterials.Make("MirrorFrame", new Color(0.09f, 0.08f, 0.07f), 0.3f));
+        static Material s_darkPanelMaterial;
+
+        /// <summary>Frame + unreflective dark glass only; used when no graphics device exists.</summary>
+        static GameObject BuildDarkPanel(Transform parent, Vector3 wallPoint, Vector3 wallNormalIntoRoom, float width, float height, float centreHeight)
+        {
+            var root = new GameObject("Mirror (headless)");
+            root.transform.SetParent(parent, false);
+            root.transform.position = wallPoint + Vector3.up * centreHeight;
+            root.transform.rotation = Quaternion.LookRotation(-wallNormalIntoRoom, Vector3.up);
+            var quad = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            Object.DestroyImmediate(quad.GetComponent<Collider>());
+            quad.transform.SetParent(root.transform, false);
+            quad.transform.localScale = new Vector3(width, height, 1f);
+            quad.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
+            var mr = quad.GetComponent<MeshRenderer>();
+            if (s_darkPanelMaterial == null)
+            {
+                var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+                if (shader != null) s_darkPanelMaterial = new Material(shader) { name = "GenMirrorDark", color = new Color(0.05f, 0.05f, 0.06f) };
+            }
+            if (s_darkPanelMaterial != null) mr.sharedMaterial = s_darkPanelMaterial; // one shared material, never per mirror
+            return root;
+        }
+
     }
 }

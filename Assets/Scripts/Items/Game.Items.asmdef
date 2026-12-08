@@ -1,0 +1,6 @@
+{
+  "name": "Game.Items",
+  "rootNamespace": "Game.Items",
+  "references": ["LevelGen.Core", "LevelGen.Unity", "Game.Player", "StalkerAI.Runtime", "Game.Run", "Game.Lantern"],
+  "autoReferenced": true
+}

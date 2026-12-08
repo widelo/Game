@@ -1,0 +1,17 @@
+{
+    "name": "Game.Health",
+    "rootNamespace": "Game.Health",
+    "references": [
+        "Game.Player",
+        "StalkerAI.Runtime"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

@@ -306,6 +306,38 @@ state changes so the HUD shows them. To swap AI, implement the interface and cha
 so it must fully reset. Spawner settings (`enemyCount`, `modelPrefab`, `modelHeight`) are authored by
 `SceneBootstrap` — change them there, not in the scene.
 
+## 11. Adding a new item or enemy type: the self-install pattern
+
+Every per-floor system (creepers, items, lantern, gun) follows the same three-part pattern, so a new one never
+needs an edit to the level generator, the scene by hand or another system:
+
+1. **Its own folder and assembly** under `Assets/Scripts/<Name>/` with a `Game.<Name>.asmdef`.
+2. **A `public static X Install(...)`** that creates (or finds) its object and returns it. It must be
+   idempotent: calling it twice leaves one instance. Spawners take no argument and add themselves to the
+   scene; player equipment takes the player (`Install(GameObject player)`) and adds its component there.
+   The spawner listens to `LevelBuilder.OnLevelBuilt` and reads its counts from the profile's difficulty row
+   (`builder.Profile.TryDifficultyFor(builder.DifficultyFloor, out var row)`). Exposing
+   `public void Spawn(LevelLayout)` lets `HeadlessVerify` place the objects in edit mode, where no
+   `OnLevelBuilt` subscriber runs.
+3. **A self-install** in the same class:
+   `[RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)] static void AutoInstall() => Install();`
+   so the system runs even in a scene the bootstrap did not build.
+
+Then hook it into the generated scene: add one `InstallByName("Game.<Name>.<Type>", ...)` line to
+`SceneBootstrap.InstallFloorSystems` (`Assets/Editor/SceneBootstrap.cs`). It is resolved by name, so the
+scene still builds when the assembly is missing; the bootstrap logs one line per system. If it has a count on
+the curve, add the field to `FloorDifficulty` (and a column to `Assets/Editor/DifficultyCurveEditor.cs`) and a
+count check to `HeadlessVerify.CheckFloorSystems`.
+
+**Example: the creeper.** Files involved:
+
+- `Assets/Scripts/Creeper/` - `CreeperSpawner.cs` (`Install()`, the self-install, `OnLevelBuilt` -> spawn) and
+  the creeper behaviour itself, plus `Game.Creeper.asmdef`
+- `Assets/Scripts/LevelGen/Runtime/FloorDifficulty.cs` - the `creepers` field
+- `Assets/Editor/SceneBootstrap.cs` - `InstallByName("Game.Creeper.CreeperSpawner", null)`
+- `Assets/Editor/HeadlessVerify.cs` - count, NavMesh and room checks
+- `Assets/Tests/PlayMode/CreeperTests.cs` - play-mode tests
+
 ## What NOT to touch
 
 - **`LevelGen.Core/LevelLayout.cs` — the data contract.** `Room`, `Corridor`, `LevelGenSettings` and the

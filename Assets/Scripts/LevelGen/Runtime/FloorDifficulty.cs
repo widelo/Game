@@ -21,21 +21,38 @@ namespace LevelGen.Unity
         [Tooltip("Added to the profile's darkRoomChance on this floor (the sum is clamped to 0-1).")]
         [Range(0f, 1f)] public float extraDarkRoomChance;
 
-        public FloorDifficulty(int fromFloor, int stalkers, float stalkerSpeed, float extraDarkRoomChance)
+        /// <summary>Creepers per floor: silent walkers that detonate next to the player (GDD "creeper").</summary>
+        [Range(0, 6)] public int creepers;
+        /// <summary>Medkits placed in random non-spawn rooms.</summary>
+        [Range(0, 6)] public int medkits;
+        /// <summary>Trip wires strung across random corridors; a tripped wire is a loud noise.</summary>
+        [Range(0, 8)] public int tripwires;
+        /// <summary>Lantern oil granted at the start of the floor, in seconds of burn at full flame.</summary>
+        [Range(30f, 600f)] public float lanternOilSeconds;
+        /// <summary>Oil cans placed in random rooms.</summary>
+        [Range(0, 6)] public int oilCans;
+
+        public FloorDifficulty(int fromFloor, int stalkers, float stalkerSpeed, float extraDarkRoomChance,
+                               int creepers = 1, int medkits = 2, int tripwires = 2, float lanternOilSeconds = 180f, int oilCans = 2)
         {
             this.fromFloor = fromFloor;
             this.stalkers = stalkers;
             this.stalkerSpeed = stalkerSpeed;
             this.extraDarkRoomChance = extraDarkRoomChance;
+            this.creepers = creepers;
+            this.medkits = medkits;
+            this.tripwires = tripwires;
+            this.lanternOilSeconds = lanternOilSeconds;
+            this.oilCans = oilCans;
         }
 
         /// <summary>Floor 1 as tuned today, then more stalkers, slightly faster, in darker floors.</summary>
         public static FloorDifficulty[] DefaultCurve() => new[]
         {
-            new FloorDifficulty(1, 3, 1.00f, 0.00f),
-            new FloorDifficulty(2, 3, 1.03f, 0.08f),
-            new FloorDifficulty(3, 4, 1.05f, 0.15f),
-            new FloorDifficulty(5, 4, 1.06f, 0.25f),
+            new FloorDifficulty(1, 1, 1.00f, 0.00f, creepers: 1, medkits: 2, tripwires: 2, lanternOilSeconds: 200f, oilCans: 2),
+            new FloorDifficulty(2, 2, 1.02f, 0.08f, creepers: 1, medkits: 2, tripwires: 2, lanternOilSeconds: 180f, oilCans: 2),
+            new FloorDifficulty(4, 3, 1.04f, 0.15f, creepers: 2, medkits: 2, tripwires: 3, lanternOilSeconds: 160f, oilCans: 2),
+            new FloorDifficulty(7, 3, 1.06f, 0.25f, creepers: 3, medkits: 1, tripwires: 4, lanternOilSeconds: 140f, oilCans: 1),
         };
 
         /// <summary>

@@ -210,6 +210,13 @@ namespace Game.Debug
                     ? exit.Id + " (" + exit.TemplateName + ", rot " + exit.TemplateRotationDeg + ")"
                     : "- (spawn is the exit)"));
 
+                // The profile's difficulty row for this floor (what the creeper / item spawners read).
+                int floor = builder.DifficultyFloor;
+                sb.AppendLine(builder.Profile != null && builder.Profile.TryDifficultyFor(floor, out FloorDifficulty row)
+                    ? "floor " + floor + ": stalkers " + row.stalkers + " creepers " + row.creepers +
+                      " medkits " + row.medkits + " wires " + row.tripwires
+                    : "floor " + floor + ": no difficulty curve");
+
                 // v3: the template and the door count are what you check when a prefab room or a
                 // single-entrance spawn room looks wrong, so they sit next to the room id in the HUD.
                 int roomId = CurrentRoomId();

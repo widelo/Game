@@ -213,6 +213,9 @@ namespace Game.Editor
             // ---- core loop: keys, locked exit, next floor ----
             AddObjectives(builder, playerGo.transform);
 
+            // ---- per-floor threats and items: install explicitly so the scene never relies on self-install ----
+            InstallFloorSystems(playerGo);
+
             // LevelBuilder owns fog and ambient at Build() time. The profile's values are ALSO stamped into the
             // saved scene: with "Automatic" fog stripping, a build whose scenes are all saved with fog off loses the
             // fog shader variants, so runtime fog would show in the Editor but not in the Windows/WebGL builds.
@@ -647,6 +650,112 @@ namespace Game.Editor
             else UnityEngine.Debug.LogWarning($"[SceneBootstrap] {ObjectiveHudTypeName} not found - no objective HUD");
 
             UnityEngine.Debug.Log($"[SceneBootstrap] Objectives: tracker padlock={(padlock != null ? PadlockPrefabPath : "(red box)")} hud={hudType != null} key={(keyModel != null ? KeyModelPath : "(procedural)")}");
+        }
+
+        /// <summary>
+        /// Creepers, items, lantern and gun, each resolved by name so the scene builds while any of them is absent.
+        /// Every system also self-installs through RuntimeInitializeOnLoadMethod; installing here puts the objects
+        /// (and the player's components) into Main.unity so the verifier and the Inspector can see them.
+        /// </summary>
+        static void InstallFloorSystems(GameObject playerGo)
+        {
+            InstallByName("Game.Creeper.CreeperSpawner", null);
+            InstallByName("Game.Items.ItemSpawner", null);
+            InstallByName("Game.Lantern.LanternSystem", playerGo);
+            InstallByName("Game.Weapons.Gun", playerGo);
+            AssignFloorSystemModels();
+        }
+
+        // ---- models for the floor systems ----
+        // The systems load their OBJ/FBX with AssetDatabase in the editor only; a player build gets null unless the
+        // scene holds a serialized reference. So every GameObject field whose name contains "model" or "prefab" on
+        // a component from one of these assemblies is filled here, matched by a keyword in the field name (or,
+        // for a generic name such as "modelPrefab", in the component's type name).
+        static readonly string[] FloorSystemNamespaces = { "Game.Creeper", "Game.Items", "Game.Lantern", "Game.Weapons" };
+        static readonly (string[] keys, string path)[] FloorSystemModels =
+        {
+            (new[] { "creeper" }, "Assets/Models/Creeper.obj"),
+            (new[] { "medkit" }, "Assets/Models/Medkit.obj"),
+            (new[] { "wire", "trip" }, "Assets/Models/WiretrapandWire.obj"),
+            (new[] { "gun", "revolver", "weapon" }, "Assets/Models/SciFiGunLight.FBX"),
+            (new[] { "lantern", "oil" }, "Assets/Models/lantern.obj"),
+        };
+
+        /// <summary>Every (component, field) in the open scene that must hold a model reference for a player build.</summary>
+        internal static List<(Component owner, System.Reflection.FieldInfo field)> FloorSystemModelFields()
+        {
+            var result = new List<(Component, System.Reflection.FieldInfo)>();
+            const System.Reflection.BindingFlags F = System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+            foreach (var mb in UnityEngine.Object.FindObjectsByType<MonoBehaviour>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+            {
+                var t = mb.GetType();
+                if (t.Namespace == null || !FloorSystemNamespaces.Any(n => t.Namespace == n || t.Namespace.StartsWith(n + "."))) continue;
+                for (var type = t; type != null && type != typeof(MonoBehaviour); type = type.BaseType)
+                    foreach (var f in type.GetFields(F | System.Reflection.BindingFlags.DeclaredOnly))
+                    {
+                        if (f.FieldType != typeof(GameObject)) continue;
+                        if (!f.IsPublic && !Attribute.IsDefined(f, typeof(SerializeField))) continue;
+                        if (Attribute.IsDefined(f, typeof(NonSerializedAttribute))) continue;
+                        string n = f.Name.ToLowerInvariant();
+                        if (n.Contains("model") || n.Contains("prefab")) result.Add((mb, f));
+                    }
+            }
+            return result;
+        }
+
+        static string ModelPathFor(string name)
+        {
+            string n = name.ToLowerInvariant();
+            foreach (var (keys, path) in FloorSystemModels)
+                if (keys.Any(k => n.Contains(k))) return path;
+            return null;
+        }
+
+        static void AssignFloorSystemModels()
+        {
+            foreach (var (owner, field) in FloorSystemModelFields())
+            {
+                string label = $"{owner.GetType().Name}.{field.Name}";
+                string path = ModelPathFor(field.Name) ?? ModelPathFor(owner.GetType().Name);
+                var model = path != null ? AssetDatabase.LoadAssetAtPath<GameObject>(path) : null;
+                if (model == null)
+                {
+                    UnityEngine.Debug.LogWarning($"[SceneBootstrap] model field {label}: " +
+                        (path == null ? "no model mapped for this name" : $"{path} not found") + " - left as is");
+                    continue;
+                }
+                field.SetValue(owner, model);
+                EditorUtility.SetDirty(owner);
+                UnityEngine.Debug.Log($"[SceneBootstrap] model {label} -> {path}");
+            }
+
+            // LanternSystem.ModelOverride is static: set for this editor session only (statics are not serialized).
+            var lantern = FindType("Game.Lantern.LanternSystem");
+            var overrideMember = lantern?.GetField("ModelOverride", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+            var overrideProp = overrideMember == null ? lantern?.GetProperty("ModelOverride", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static) : null;
+            var lanternModel = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Models/lantern.obj");
+            if (lanternModel != null && overrideMember != null && overrideMember.FieldType == typeof(GameObject))
+                overrideMember.SetValue(null, lanternModel);
+            else if (lanternModel != null && overrideProp != null && overrideProp.CanWrite && overrideProp.PropertyType == typeof(GameObject))
+                overrideProp.SetValue(null, lanternModel);
+            else return;
+            UnityEngine.Debug.Log("[SceneBootstrap] LanternSystem.ModelOverride -> Assets/Models/lantern.obj (editor session only)");
+        }
+
+        static void InstallByName(string typeName, GameObject player)
+        {
+            var type = FindType(typeName);
+            var sig = player != null ? new[] { typeof(GameObject) } : Type.EmptyTypes;
+            var install = type?.GetMethod("Install", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static, null, sig, null);
+            if (install == null)
+            {
+                UnityEngine.Debug.Log($"[SceneBootstrap] {typeName} {(type == null ? "not present" : "has no public static Install(" + (player != null ? "GameObject" : "") + ")")} - skipped");
+                return;
+            }
+            object result = install.Invoke(null, player != null ? new object[] { player } : null);
+            string where = result is Component c ? c.gameObject.name : result is GameObject g ? g.name : "(no object returned)";
+            UnityEngine.Debug.Log($"[SceneBootstrap] {type.Name}.Install({(player != null ? player.name : "")}) -> {where}");
         }
 
         static void ConfigureProcedural(ScriptableObject asset)

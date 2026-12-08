@@ -36,14 +36,16 @@ namespace LevelGen.Tests.PlayMode
         {
             FloorDifficulty[] curve = FloorDifficulty.DefaultCurve();
             Assert.IsTrue(FloorDifficulty.TryFor(curve, 1, out FloorDifficulty f1));
-            Assert.AreEqual(3, f1.stalkers, "floor 1 should keep today's three stalkers");
+            Assert.AreEqual(1, f1.stalkers, "floor 1 starts with a single stalker (tuned down for the demo)");
             Assert.AreEqual(1f, f1.stalkerSpeed, 1e-4f, "floor 1 should keep today's stalker speed");
             Assert.AreEqual(0f, f1.extraDarkRoomChance, 1e-4f, "floor 1 should keep today's darkness");
 
+            FloorDifficulty.TryFor(curve, 3, out FloorDifficulty f3);
+            Assert.AreEqual(2, f3.fromFloor, "floor 3 should use the row that starts on floor 2");
             FloorDifficulty.TryFor(curve, 4, out FloorDifficulty f4);
-            Assert.AreEqual(3, f4.fromFloor, "floor 4 should use the row that starts on floor 3");
+            Assert.AreEqual(4, f4.fromFloor, "floor 4 has its own row");
             FloorDifficulty.TryFor(curve, 99, out FloorDifficulty f99);
-            Assert.AreEqual(5, f99.fromFloor, "the last row should hold for every later floor");
+            Assert.AreEqual(7, f99.fromFloor, "the last row should hold for every later floor");
 
             // Order in the array does not matter; a floor below every row uses the earliest row.
             var shuffled = new[] { new FloorDifficulty(4, 4, 1.05f, 0.2f), new FloorDifficulty(2, 2, 0.9f, 0.1f) };

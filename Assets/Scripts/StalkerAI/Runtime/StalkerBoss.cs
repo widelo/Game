@@ -110,7 +110,27 @@ namespace CS462.StalkerAI
 
         /// <summary>Per-state speed scaled by the floor's difficulty and the shared player/stalker pace
         /// (Game.Player.MovementPace).</summary>
-        float SpeedForState() => BaseSpeedForState() * SpeedScale * Game.Player.MovementPace.Scale;
+        /// <summary>
+        /// Multiplier other systems apply to every stalker's movement (the lantern raises it as the oil runs
+        /// out, per the GDD). 1 = untouched. Static so it is one dial for the whole floor.
+        /// </summary>
+        public static float ExternalSpeedScale = 1f;
+
+        float SpeedForState() => BaseSpeedForState() * SpeedScale * Game.Player.MovementPace.Scale * Mathf.Max(0.1f, ExternalSpeedScale);
+
+        /// <summary>
+        /// Interrupts the boss for <paramref name="seconds"/>: cancels an attack windup, stops the motor and
+        /// holds position. Used by stall weapons (the GDD says weapons stall, never kill).
+        /// </summary>
+        public void Stagger(float seconds)
+        {
+            windingUp = false;
+            pauseUntil = Mathf.Max(pauseUntil, Time.time + Mathf.Max(0.1f, seconds));
+            if (Motor != null) Motor.Stop();
+            LastAttack = "STAGGERED";
+            onStaggered.Invoke();
+        }
+        public UnityEngine.Events.UnityEvent onStaggered = new UnityEngine.Events.UnityEvent();
 
         float BaseSpeedForState()
         {
