@@ -199,12 +199,13 @@ the monster model and AI are placeholders (`Assets/Scripts/Enemy/StalkerBrain.cs
 
 ## Adding a room (teammates)
 
-1. Build the prefab: root at the floor centre, floor at y=0 with a collider, walls with colliders, one doorway in the middle of one wall at least 3.2 m wide and 3 m tall. Do not pre-rotate it; the generator rotates the room to meet the corridor.
-2. Project window: Create > CS462 > Room Template. Drag the prefab in, tick only the door side you built, min/max doors 1, untick generate walls/ceiling/props (keep floor on only if the prefab has no floor collider), choose an affinity (Any, SpawnOnly, ExitOnly).
-3. Add the template to the `templates` list of `Assets/LevelGen/Resources/DefaultLevelGenProfile.asset`. Weight sets how often it appears (Procedural is 4).
-4. Play. `CS462 > Headless Verify` reports a doorway that does not line up.
+1. Drop the prefab in `Assets/RoomFolder/Prefabs/`.
+2. Run `CS462 > Create Main Scene`, or just press Play (entering Play registers any prefab no template references yet).
+3. Done. The bootstrap creates `Assets/LevelGen/Templates/<PrefabName>.asset`, measures the footprint and centring, adds MeshColliders at build time if the prefab has none, and puts the room in the profile.
 
-The four stock templates (Procedural, SpawnRoom, EndRoom, TeammateRoom) are rewritten from code by `CS462 > Create Main Scene`; templates you add are kept.
+The doorway is detected: rays at 1.2 m and 2.0 m look for a gap of at least 2.4 m in each wall, and the longest one becomes the room's one door side. The generator rotates the room to meet the corridor, so do not pre-rotate it. The Console line `[RoomPrefabRegistry] <name> doorway scan: ...` shows the gap found on each side. **If it says no doorway was found, cut one** (about 3.2 m wide and 3 m tall, centred on one wall). Until then the room is a sealed dead end. Re-run Create Main Scene after editing the prefab; auto templates are re-measured each time.
+
+For special cases (a spawn- or exit-only room, a different weight, several doors), make the template by hand as described in `docs/EXTENDING.md` section 1. A prefab that a hand-made template references is never auto-registered. The four stock templates (Procedural, SpawnRoom, EndRoom, TeammateRoom) are rewritten from code; templates you add are kept.
 
 ## Dropping in audio
 

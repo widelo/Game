@@ -20,6 +20,36 @@ Quick orientation — who owns what:
 
 ## 1. Add a prefab room (your own hand-built room)
 
+**Usual path: no template needed.** Drop the prefab in `Assets/RoomFolder/Prefabs/` and run
+`CS462 > Create Main Scene` (or press Play). `RoomPrefabRegistry` (called from
+`SceneBootstrap.EnsureLevelGenAssets`) creates `Assets/LevelGen/Templates/<PrefabName>.asset` for every prefab
+there that no `RoomTemplateAsset` references. It uses weight 1, affinity Any, one door, rotation on, footprint
+and `prefabOffset` measured as described below, `generateFloor` only if the prefab has no floor collider, no
+generated walls, ceiling or props, and generated lights. The door side comes from
+`RoomPrefabRegistry.DetectDoorSide`:
+
+- The prefab is instantiated at the origin. If it has no colliders, temporary MeshColliders are added, as the
+  builder does at runtime.
+- Along each side of the wall rectangle, points 0.2 m apart are probed at 1.2 m and 2.0 m with a 0.6 m ray cast
+  inward from 0.3 m outside. The wall rectangle is the bounds of the wall-height renderers, or the footprint if
+  there are none.
+- The longest run of open points is that side's opening. The longest opening of at least 2.4 m wins (ties go
+  N, E, S, W).
+- If no side has one, the template gets All sides and a warning: the room is a sealed dead end until you cut a
+  doorway.
+
+An auto template is re-measured on every run (size, offset, floor, door side). Its weight, affinity and door
+counts are written only when it is created, so you can tweak them in the inspector. The verifier requires
+every prefab template with a detected door to be placed at least once in its 20 seeds.
+
+A prefab with **no colliders at all** gets a MeshCollider on every MeshRenderer when the level is built
+(`RoomTemplateAsset.addCollidersIfMissing`, on by default). The registry also turns on Read/Write for its model
+imports, because runtime MeshColliders and the NavMesh bake need readable meshes in a player build.
+
+**Manual path, for special cases**: a SpawnOnly / ExitOnly / KeyOnly room, several doorways, a forced
+archetype, or a prefab outside that folder. Create the template yourself as below. Once a hand-made template
+references a prefab, auto-registration leaves that prefab alone and drops its auto template from the profile.
+
 1. Build your room as a prefab. Follow the six authoring rules in the FAQ of
    `docs/HOW-GENERATION-WORKS.md` — origin at the floor centre, floor at `y = 0`, doorways on the axis
    midpoints of the sides you will flag, ≥ 3.2 m wide, colliders on the walls, footprint under 20 m.
@@ -73,8 +103,8 @@ rotates and places:
   half the footprint *with a collider* (the NavMesh bakes from colliders). No floor collider → we generate one.
 
 `SceneBootstrap.ConfigureOneDoorPrefabRoom` does all of this from code and logs every value; copy it for a new
-room. The verifier proves the result: the instance's yaw equals `TemplateRotationDeg`, and for the spawn and
-end rooms a 1.2 m sphere 1 m inside the doorway touches no wall collider of the prefab — i.e. the opening
+room. The verifier proves the result: the instance's yaw equals `TemplateRotationDeg`, and for every prefab
+template with a known door side (not All) a 1.2 m sphere 1 m inside the doorway touches no wall collider of the prefab — i.e. the opening
 really is on the corridor side.
 
 ### Exit room templates (`RoleAffinity.ExitOnly`)
